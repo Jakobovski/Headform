@@ -12,6 +12,7 @@ USAGE
   shapeloom bench <dataset-folder> [--out DIR] [options]
   shapeloom photogrammetry <recording> [--out DIR] [--detail preview|reduced|medium|full|raw]
   shapeloom info <recording>
+  shapeloom render <mesh.ply> [--out FILE.png] [--shaded]
 
 OPTIONS
   --max-dim N        fine volume resolution cap per axis (default 384)
@@ -41,6 +42,7 @@ args.removeFirst()
 var positional: [String] = []
 var outDir: String?
 var detail = "full"
+var shaded = false
 var options = ReconstructionOptions()
 var i = 0
 func value() -> String {
@@ -61,6 +63,7 @@ while i < args.count {
     case "--keep-all": options.isolateObject = false
     case "--no-color": options.colorize = false
     case "--detail": detail = value()
+    case "--shaded": shaded = true
     case "-h", "--help": print(usage); exit(0)
     default:
         if args[i].hasPrefix("--") { fail("unknown option \(args[i])") }
@@ -79,6 +82,10 @@ func reconstruct(_ recording: URL, into out: URL) throws -> ReconstructionReport
     }
     print("")
     try Reconstruction.export(mesh, report: report, to: out)
+    #if os(macOS)
+    try? MeshRenderer.render(mesh, to: out.appendingPathComponent("preview.png"))
+    try? MeshRenderer.render(mesh, to: out.appendingPathComponent("preview-shaded.png"), shaded: true)
+    #endif
     return report
 }
 
@@ -169,6 +176,19 @@ case "photogrammetry":
     } catch { fail("\(error)") }
     #else
     fail("photogrammetry needs macOS with RealityKit")
+    #endif
+
+case "render":
+    #if os(macOS)
+    guard let path = positional.first else { fail("render needs a .ply file") }
+    let input = url(path)
+    let out = outDir.map(url) ?? input.deletingPathExtension().appendingPathExtension("png")
+    do {
+        try MeshRenderer.render(try MeshImporter.readPLY(input), to: out, shaded: shaded)
+        print("Wrote \(out.path)")
+    } catch { fail("\(error)") }
+    #else
+    fail("render needs macOS")
     #endif
 
 case "info":
