@@ -12,6 +12,32 @@ final class VoiceGuide: ObservableObject {
     /// Minimum gap between phrases, so instructions don't pile up.
     private let minimumGap: TimeInterval = 2.5
 
+    /// The most natural English voice installed: Premium, then Enhanced, then
+    /// the default. Premium voices are free downloads in Settings ›
+    /// Accessibility › Spoken Content › Voices › English.
+    let voice: AVSpeechSynthesisVoice? = VoiceGuide.bestVoice()
+    var hasHighQualityVoice: Bool { (voice?.quality ?? .default) != .default }
+
+    static func bestVoice() -> AVSpeechSynthesisVoice? {
+        let language = Locale.preferredLanguages.first ?? "en-US"
+        let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        func rank(_ v: AVSpeechSynthesisVoice) -> Int {
+            var score = 0
+            switch v.quality {
+            case .premium: score += 100
+            case .enhanced: score += 50
+            default: break
+            }
+            if v.language == language { score += 10 }
+            if v.language == "en-US" { score += 5 }
+            // Novelty and eloquence voices sound robotic.
+            if v.voiceTraits.contains(.isNoveltyVoice) { score -= 200 }
+            if v.identifier.contains("eloquence") { score -= 150 }
+            return score
+        }
+        return english.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
+    }
+
     init() {
         // Speak even with the ringer switch on silent, ducking other audio.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -51,7 +77,10 @@ final class VoiceGuide: ObservableObject {
         lastTime = Date()
         try? AVAudioSession.sharedInstance().setActive(true)
         let utterance = AVSpeechUtterance(string: text)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.05
+        utterance.voice = voice
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
+        utterance.pitchMultiplier = 1.0
+        utterance.preUtteranceDelay = 0.05
         synthesizer.speak(utterance)
     }
 }

@@ -11,7 +11,7 @@ struct FaceCaptureContainer: UIViewRepresentable {
         view.renderOptions.insert(.disableMotionBlur)
         view.session.delegate = recorder
         recorder.session = view.session
-        view.session.run(FaceCaptureRecorder.makeConfiguration())
+        view.session.run(FaceCaptureRecorder.makeConfiguration(for: recorder.mode))
         return view
     }
 
@@ -97,14 +97,30 @@ struct CaptureView: View {
                 .font(.headline)
                 .multilineTextAlignment(.center)
             HStack(spacing: 14) {
-                coverageItem("arrow.left", c.left / goal)
-                coverageItem("arrow.right", c.right / goal)
-                coverageItem("arrow.up", c.up / (goal * 0.6))
-                coverageItem("arrow.down", c.down / (goal * 0.6))
+                if recorder.mode == .face {
+                    coverageItem("arrow.left", c.turnedLeft / goal)
+                    coverageItem("arrow.right", c.turnedRight / goal)
+                    coverageItem("arrow.up", c.tiltedUp / (goal * 0.6))
+                    coverageItem("arrow.down", c.tiltedDown / (goal * 0.6))
+                } else {
+                    ForEach(FaceCaptureRecorder.Coverage.Side.allCases, id: \.self) { side in
+                        coverageItem(Self.symbol(for: side), c.sides.contains(side) ? 1 : 0)
+                    }
+                }
             }
         }
         .padding()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private static func symbol(for side: FaceCaptureRecorder.Coverage.Side) -> String {
+        switch side {
+        case .front: return "face.smiling"
+        case .left: return "arrow.turn.up.left"
+        case .back: return "arrow.uturn.down"
+        case .right: return "arrow.turn.up.right"
+        case .top: return "arrow.up.to.line"
+        }
     }
 
     private func coverageItem(_ symbol: String, _ fraction: Float) -> some View {
@@ -121,6 +137,12 @@ struct CaptureView: View {
 
     private var setupCard: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if FaceCaptureRecorder.supportsFullHead {
+                Picker("Scan", selection: $recorder.mode) {
+                    ForEach(FaceCaptureRecorder.ScanMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
             TextField("Name (for the dataset)", text: $label)
                 .textFieldStyle(.roundedBorder)
                 .focused($editing)
@@ -129,9 +151,16 @@ struct CaptureView: View {
                 .focused($editing)
             Text(recorder.guidance)
                 .font(.headline)
-            Text("Stay close: hold the phone 25 to 40 cm from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next.")
+            Text(recorder.mode == .face
+                 ? "Stay close: hold the phone 25 to 40 cm from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next."
+                 : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm: to your left ear, behind your head, to your right ear, then above. You won't see the screen, so listen for the voice.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if voiceOn && !voice.hasHighQualityVoice {
+                Text("For a more natural voice, download a free Premium voice in Settings › Accessibility › Spoken Content › Voices › English.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))

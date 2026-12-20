@@ -37,7 +37,7 @@ public struct ReconstructionOptions: Sendable {
 
     /// Close-range preset for front TrueDepth head scans: small volume,
     /// sub-millimeter voxels, no ground plane, no confidence map.
-    public mutating func applyFacePreset() {
+    public mutating func applyFacePreset(fullHead: Bool = false) {
         coarseExtent = 0.6
         coarseVoxelSize = 0.004
         minVoxelSize = 0.0005
@@ -48,7 +48,7 @@ public struct ReconstructionOptions: Sendable {
         fusion.minConfidence = 0
         // Head frame (ARFaceAnchor): origin near the head's center, +y up,
         // +z out of the face. Keep head and neck, drop shoulders and room.
-        cropMin = SIMD3(-0.12, -0.17, -0.13)
+        cropMin = SIMD3(-0.12, -0.17, fullHead ? -0.18 : -0.13)
         cropMax = SIMD3(0.12, 0.17, 0.17)
     }
 }
@@ -87,7 +87,9 @@ public enum Reconstruction {
 
         let manifest = try CaptureManifest.load(from: folder)
         var options = requested
-        if options.automaticPreset, manifest.captureMode == "face" { options.applyFacePreset() }
+        if options.automaticPreset, let mode = manifest.captureMode, mode == "face" || mode == "head" {
+            options.applyFacePreset(fullHead: mode == "head")
+        }
         let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
         guard !frames.isEmpty else { throw CaptureError.noFrames }
         let focus = manifest.focus

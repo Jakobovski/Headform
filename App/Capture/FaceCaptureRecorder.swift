@@ -6,7 +6,13 @@ import ShapeloomCore
 import UIKit
 import simd
 
-/// Records a selfie head scan with the front TrueDepth (Face ID) camera.
+/// Records a head scan with the front TrueDepth (Face ID) camera.
+///
+/// Face mode: you hold the phone still and turn your head.
+/// Full-head mode: you keep your head still and move the phone all the way
+/// around it, including behind. When the face is out of view, the pose comes
+/// from ARKit world tracking (rear cameras) relative to where the head was
+/// last seen, so the back of the head lines up with the face.
 ///
 /// You hold the phone still-ish and turn your head. ARKit's face anchor
 /// tracks the head pose, and every pose is stored relative to the head
@@ -33,13 +39,36 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     /// How far the head has turned in each direction during the recording (degrees).
     @Published private(set) var coverage = Coverage()
 
+    enum ScanMode: String, CaseIterable, Identifiable {
+        case face, fullHead
+        var id: String { rawValue }
+        var title: String { self == .face ? "Face" : "Full head" }
+        var captureMode: String { self == .face ? "face" : "head" }
+    }
+
+    /// How much of the head the camera has seen. Angles are in degrees.
+    /// In face mode, "turned left" means you turned your head to your left.
     struct Coverage: Equatable {
-        var left: Float = 0, right: Float = 0, up: Float = 0, down: Float = 0
+        var turnedLeft: Float = 0, turnedRight: Float = 0, tiltedUp: Float = 0, tiltedDown: Float = 0
+        /// Full-head mode: which sides the phone has been to.
+        var sides: Set<Side> = []
         static let goal: Float = 35
-        var isComplete: Bool { min(left, right) >= Self.goal && min(up, down) >= Self.goal * 0.6 }
+
+        enum Side: String, CaseIterable { case front, left, back, right, top }
+
+        var faceComplete: Bool {
+            min(turnedLeft, turnedRight) >= Self.goal && min(tiltedUp, tiltedDown) >= Self.goal * 0.6
+        }
+        var headComplete: Bool { sides.isSuperset(of: Side.allCases) }
+    }
+
+    @Published var mode: ScanMode = .face {
+        didSet { if mode != oldValue, !isRecording { session?.run(Self.makeConfiguration(for: mode), options: [.resetTracking, .removeExistingAnchors]) } }
     }
 
     weak var session: ARSession?
+    /// Full-head mode: the head's pose in world space, from the last frame the face was tracked.
+    private var headInWorld: simd_float4x4?
 
     private var folder: URL?
     private var manifest: CaptureManifest?
@@ -52,8 +81,11 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
 
     static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }
 
-    static func makeConfiguration() -> ARFaceTrackingConfiguration {
+    static var supportsFullHead: Bool { ARFaceTrackingConfiguration.supportsWorldTracking }
+
+    static func makeConfiguration(for mode: ScanMode = .face) -> ARFaceTrackingConfiguration {
         let config = ARFaceTrackingConfiguration()
+        if mode == .fullHead, ARFaceTrackingConfiguration.supportsWorldTracking { config.isWorldTrackingEnabled = true }
         config.maximumNumberOfTrackedFaces = 1
         config.isLightEstimationEnabled = false
         // Prefer the highest-resolution color format for sharper photos.
@@ -65,13 +97,14 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func start(label: String, notes: String?, referenceMM: [Float]?) throws {
-        guard let frame = session?.currentFrame, Self.face(in: frame) != nil else { throw RecorderError.noFace }
+        guard let frame = session?.currentFrame, let face = Self.face(in: frame) else { throw RecorderError.noFace }
+        headInWorld = face.transform
         let depthSize = frame.capturedDepthData.map {
             (CVPixelBufferGetWidth($0.depthDataMap), CVPixelBufferGetHeight($0.depthDataMap))
         } ?? (640, 480)
         let folder = try RecordingStore.newRecordingFolder(label: label)
         manifest = CaptureManifest(
-            createdAt: Date(), captureMode: "face", label: label, notes: notes, referenceDimensionsMM: referenceMM,
+            createdAt: Date(), captureMode: mode.captureMode, label: label, notes: notes, referenceDimensionsMM: referenceMM,
             deviceModel: Self.deviceModel,
             imageWidth: Int(frame.camera.imageResolution.width),
             imageHeight: Int(frame.camera.imageResolution.height),
@@ -113,20 +146,31 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let face = Self.face(in: frame)
         if (face != nil) != faceVisible { faceVisible = face != nil }
-        guard let face else {
-            setGuidance("I can't see your face. Hold the phone in front of you.")
-            return
-        }
 
         // Camera pose in the head's coordinate frame.
-        let cameraToHead = face.transform.inverse * frame.camera.transform
+        let cameraToHead: simd_float4x4
+        if let face {
+            cameraToHead = face.transform.inverse * frame.camera.transform
+            if mode == .fullHead { headInWorld = face.transform }
+        } else if mode == .fullHead, isRecording, let head = headInWorld,
+                  case .normal = frame.camera.trackingState {
+            cameraToHead = head.inverse * frame.camera.transform
+        } else {
+            setGuidance(isRecording && mode == .fullHead
+                ? "Tracking lost. Bring the phone back in front of your face for a moment."
+                : "I can't see your face. Hold the phone in front of you.")
+            return
+        }
         let eye = SIMD3(cameraToHead.columns.3.x, cameraToHead.columns.3.y, cameraToHead.columns.3.z)
-        let d = length(eye)
+        // Distance to the head surface: from the face anchor when visible,
+        // otherwise from the TrueDepth reading at the image center.
+        let d = face != nil ? length(eye) : (frame.capturedDepthData.flatMap { Self.centerDepth($0) } ?? length(eye))
         if distance.map({ abs($0 - d) > 0.005 }) ?? true { distance = d }
 
         let turnSpeed = angularSpeed(eye: eye, time: frame.timestamp)
         if isRecording { updateCoverage(eyeInHead: eye) }
-        setGuidance(Self.guidance(distance: d, turnSpeed: turnSpeed, recording: isRecording, coverage: coverage))
+        setGuidance(Self.guidance(mode: mode, distance: d, faceVisible: face != nil, turnSpeed: turnSpeed,
+                                  recording: isRecording, coverage: coverage))
 
         guard isRecording, manifest != nil, let folder else { return }
         if startTimestamp == nil { startTimestamp = frame.timestamp }
@@ -186,17 +230,33 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     static let nearLimit: Float = 0.22
     static let farLimit: Float = 0.42
 
-    static func guidance(distance d: Float, turnSpeed: Float, recording: Bool, coverage c: Coverage) -> String {
-        if d < nearLimit { return "Move the phone a bit farther away" }
-        if d > farLimit { return "Bring the phone closer to your face" }
-        if !recording { return "Good distance. Tap record when you're ready." }
-        if turnSpeed > 70 { return "Slower, please" }
-        let goal = Coverage.goal
-        if c.left < goal { return "Slowly turn your head to the left" }
-        if c.right < goal { return "Now slowly turn to the right" }
-        if c.up < goal * 0.6 { return "Tilt your head up" }
-        if c.down < goal * 0.6 { return "Now tilt your head down" }
-        return "Great, that's everything. Tap stop."
+    static func guidance(mode: ScanMode, distance d: Float, faceVisible: Bool, turnSpeed: Float,
+                         recording: Bool, coverage c: Coverage) -> String {
+        // Behind the head the camera sees hair, which sits a bit closer than the face surface.
+        let near = faceVisible ? nearLimit : 0.15, far = faceVisible ? farLimit : 0.40
+        if d < near { return "A little farther away" }
+        if d > far { return "Bring the phone a bit closer" }
+        if !recording {
+            return mode == .face ? "Nice, that's a good distance. Tap record when you're ready."
+                                 : "Nice. Tap record, then keep your head still and move the phone around it."
+        }
+        if turnSpeed > 70 { return "Slow down a little" }
+        switch mode {
+        case .face:
+            let goal = Coverage.goal
+            if c.turnedLeft < goal { return "Slowly turn your head to the left" }
+            if c.turnedRight < goal { return "Good. Now slowly to the right" }
+            if c.tiltedUp < goal * 0.6 { return "Now tilt your chin up" }
+            if c.tiltedDown < goal * 0.6 { return "And tilt your chin down" }
+            return "Perfect, that's everything. Tap stop."
+        case .fullHead:
+            if !c.sides.contains(.front) { return "Start with the phone in front of your face" }
+            if !c.sides.contains(.left) { return "Keep your head still, and move the phone around to your left ear" }
+            if !c.sides.contains(.back) { return "Keep going, around behind your head" }
+            if !c.sides.contains(.right) { return "Now over to your right ear" }
+            if !c.sides.contains(.top) { return "Last one. Hold the phone above your head, looking down" }
+            return "That's the whole head. Bring the phone back to the front and tap stop."
+        }
     }
 
     private func setGuidance(_ text: String) {
@@ -220,17 +280,44 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: - Helpers
 
     private func updateCoverage(eyeInHead eye: SIMD3<Float>) {
-        // Direction from the head to the camera, in head coordinates
-        // (+x is the head's left, +y up, +z out of the face).
+        // Direction from the head to the camera, in head coordinates. ARKit's
+        // face frame has +x toward the person's left, +y up, +z out of the face.
         let dir = normalize(eye)
-        let yaw = atan2(dir.x, dir.z) * 180 / .pi
+        let yaw = atan2(dir.x, dir.z) * 180 / .pi      // > 0: camera on the person's left
         let pitch = asin(max(-1, min(1, dir.y))) * 180 / .pi
         var c = coverage
-        c.left = max(c.left, yaw)
-        c.right = max(c.right, -yaw)
-        c.up = max(c.up, pitch)
-        c.down = max(c.down, -pitch)
+        // Camera on your left side means you turned your head to the right.
+        c.turnedRight = max(c.turnedRight, yaw)
+        c.turnedLeft = max(c.turnedLeft, -yaw)
+        // Camera above your face means you tilted your chin down.
+        c.tiltedDown = max(c.tiltedDown, pitch)
+        c.tiltedUp = max(c.tiltedUp, -pitch)
+        if pitch > 55 { c.sides.insert(.top) }
+        else if abs(yaw) < 30 { c.sides.insert(.front) }
+        else if yaw > 60 && yaw < 120 { c.sides.insert(.left) }
+        else if yaw < -60 && yaw > -120 { c.sides.insert(.right) }
+        else if abs(yaw) > 150 { c.sides.insert(.back) }
         if c != coverage { coverage = c }
+    }
+
+    /// Median TrueDepth distance in a window at the image center.
+    static func centerDepth(_ depth: AVDepthData) -> Float? {
+        let map = (depth.depthDataType == kCVPixelFormatType_DepthFloat32
+                   ? depth : depth.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)).depthDataMap
+        CVPixelBufferLockBaseAddress(map, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(map) else { return nil }
+        let w = CVPixelBufferGetWidth(map), h = CVPixelBufferGetHeight(map)
+        let stride = CVPixelBufferGetBytesPerRow(map)
+        var samples: [Float] = []
+        for y in Swift.stride(from: h / 2 - 20, to: h / 2 + 20, by: 4) {
+            let row = (base + y * stride).assumingMemoryBound(to: Float32.self)
+            for x in Swift.stride(from: w / 2 - 20, to: w / 2 + 20, by: 4) where row[x] > 0.05 && row[x] < 2 {
+                samples.append(row[x])
+            }
+        }
+        guard !samples.isEmpty else { return nil }
+        return samples.sorted()[samples.count / 2]
     }
 
     static func face(in frame: ARFrame) -> ARFaceAnchor? {
