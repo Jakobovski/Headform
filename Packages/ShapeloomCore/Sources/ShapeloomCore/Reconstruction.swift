@@ -26,6 +26,10 @@ public struct ReconstructionOptions: Sendable {
     public var colorize = true
     public var colorImageMaxDimension = 1920
 
+    /// Optional region of interest in recording coordinates; geometry
+    /// outside is discarded before the fine pass.
+    public var cropMin: SIMD3<Float>?
+    public var cropMax: SIMD3<Float>?
     /// Apply the preset that fits how the recording was captured.
     public var automaticPreset = true
 
@@ -42,6 +46,10 @@ public struct ReconstructionOptions: Sendable {
         fusion.minDepth = 0.12
         fusion.maxDepth = 0.8
         fusion.minConfidence = 0
+        // Head frame (ARFaceAnchor): origin near the head's center, +y up,
+        // +z out of the face. Keep head and neck, drop shoulders and room.
+        cropMin = SIMD3(-0.12, -0.17, -0.13)
+        cropMax = SIMD3(0.12, 0.17, 0.17)
     }
 }
 
@@ -111,6 +119,7 @@ public enum Reconstruction {
             ground = coarseMesh.estimateGroundHeight(below: focus.y) ?? manifest.groundHeight
             if let g = ground { coarseMesh.removeTriangles(belowY: g + options.coarseVoxelSize * 1.5) }
         }
+        if let lo = options.cropMin, let hi = options.cropMax { coarseMesh.crop(min: lo, max: hi) }
         if options.isolateObject { coarseMesh.keepComponent(nearestTo: focus) }
         let objectBounds = coarseMesh.bounds ?? (min: focus - 0.15, max: focus + 0.15)
 
@@ -131,6 +140,7 @@ public enum Reconstruction {
         timed("cleanup") {
             if let g = ground { mesh.removeTriangles(belowY: g + options.groundClearance) }
             mesh.crop(min: lo, max: hi)
+            if let cl = options.cropMin, let ch = options.cropMax { mesh.crop(min: cl, max: ch) }
             if options.isolateObject { mesh.keepComponent(nearestTo: focus) }
             mesh.taubinSmooth(iterations: options.smoothingIterations)
             mesh.recomputeNormals()
