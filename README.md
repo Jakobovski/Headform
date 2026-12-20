@@ -64,6 +64,7 @@ matters for 3D printing.
 | `Packages/ShapeloomCore/Sources/shapeloom` | Mac command-line tool: `reconstruct`, `bench`, `photogrammetry`, `info` |
 | `Packages/ShapeloomCore/Tests` | Unit tests (analytic spheres and planes, exporter round trips) |
 | `scripts/pull-recordings.sh` | Copies recordings off a USB-connected iPhone |
+| `viewer/index.html` | Browser 3D viewer: open it and drop any `model.ply` onto it |
 
 ## Build and run
 

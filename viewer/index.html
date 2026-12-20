@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shapeloom scan viewer</title>
+<meta name="claude:search" content="An interactive 3D viewer for a Shapeloom face scan. Drag to orbit, scroll or pinch to zoom, and switch between photo color, plain shape and wireframe. Dark full-screen canvas with a small control bar, like a model viewer or mesh inspector. You can also drop another binary PLY scan onto it.">
+<style>
+:root{color-scheme:dark;--bg:#0d0b1f;--ink:#ecebf5;--mute:#9d98bd;--acc:#5fe0cf;--vio:#c77dff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 "Inter",system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+header{position:fixed;top:0;left:0;right:0;padding:16px 20px;display:flex;justify-content:space-between;align-items:baseline;gap:12px;pointer-events:none;background:linear-gradient(var(--bg),transparent)}
+h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.01em}
+h1 b{background:linear-gradient(90deg,var(--acc),var(--vio));-webkit-background-clip:text;background-clip:text;color:transparent}
+#stats{color:var(--mute);font-size:13px;text-align:right}
+nav{position:fixed;left:0;right:0;margin:0 auto;width:fit-content;bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:6px;padding:6px;border-radius:16px;background:rgba(30,26,60,.82);backdrop-filter:blur(12px);flex-wrap:wrap;justify-content:center;max-width:calc(100% - 24px)}
+nav button{font:inherit;color:var(--ink);background:transparent;border:0;border-radius:11px;min-height:44px;padding:0 14px;cursor:pointer}
+nav button[aria-pressed=true]{background:rgba(95,224,207,.18);color:var(--acc)}
+nav button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+nav i{width:1px;background:rgba(255,255,255,.12);margin:8px 2px}
+#hint{position:fixed;left:0;right:0;top:56px;text-align:center;color:var(--mute);font-size:13px;pointer-events:none}
+#drop{position:fixed;inset:0;display:none;place-items:center;background:rgba(13,11,31,.85);font-size:20px;border:3px dashed var(--acc)}
+body.over #drop{display:grid}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:var(--mute)}
+</style>
+</head>
+<body>
+<div id="load">Loading scan…</div>
+<canvas id="c"></canvas>
+<header><h1><b>Shapeloom</b> scan</h1><div id="stats"></div></header>
+<div id="hint">Drag to orbit · scroll or pinch to zoom · right-drag to pan · drop a .ply to open another scan</div>
+<nav>
+  <button id="m-color" aria-pressed="true">Color</button>
+  <button id="m-shape" aria-pressed="false">Shape</button>
+  <button id="m-wire" aria-pressed="false">Wireframe</button>
+  <i></i>
+  <button id="spin" aria-pressed="false">Turntable</button>
+  <button id="reset">Reset view</button>
+</nav>
+<div id="drop">Drop a PLY file to view it</div>
+<script id="mesh" type="application/octet-stream"></script>
+<script id="meta" type="application/json"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.outputEncoding=THREE.sRGBEncoding;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0d0b1f);
+const camera=new THREE.PerspectiveCamera(30,1,0.005,20);
+const controls=new THREE.OrbitControls(camera,canvas);
+controls.enableDamping=true;controls.dampingFactor=.08;
+scene.add(new THREE.HemisphereLight(0xdfe7ff,0x2a2040,.55));
+const key=new THREE.DirectionalLight(0xffffff,.85);key.position.set(-.4,.5,1);camera.add(key);
+const rim=new THREE.DirectionalLight(0xc77dff,.35);rim.position.set(1,.2,-1);camera.add(rim);
+scene.add(camera);
+
+const mats={
+  color:new THREE.MeshStandardMaterial({vertexColors:true,roughness:.75,metalness:0}),
+  shape:new THREE.MeshStandardMaterial({color:0xd9d6e8,roughness:.55,metalness:0}),
+  wire:new THREE.MeshBasicMaterial({color:0x5fe0cf,wireframe:true,transparent:true,opacity:.55})
+};
+let mesh=null,home=null,mode='color';
+
+function show(geo,label){
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  const c=new THREE.Vector3();geo.boundingBox.getCenter(c);
+  geo.translate(-c.x,-c.y,-c.z);
+  geo.computeBoundingSphere();
+  if(mesh){scene.remove(mesh);mesh.geometry.dispose();}
+  mesh=new THREE.Mesh(geo,mats[mode]);scene.add(mesh);
+  const r=geo.boundingSphere.radius;
+  home={pos:new THREE.Vector3(0,r*.15,r/Math.tan(15*Math.PI/180)*1.1)};
+  camera.near=r*.02;camera.far=r*50;camera.updateProjectionMatrix();
+  controls.minDistance=r*.4;controls.maxDistance=r*10;
+  reset();
+  const s=geo.boundingBox.getSize(new THREE.Vector3()).multiplyScalar(1000);
+  document.getElementById('stats').textContent=`${label} · ${(geo.index.count/3).toLocaleString()} triangles · ${s.x.toFixed(0)} × ${s.y.toFixed(0)} × ${s.z.toFixed(0)} mm`;
+  document.getElementById('load').style.display='none';
+}
+function reset(){if(!home)return;camera.position.copy(home.pos);controls.target.set(0,0,0);controls.update();}
+
+function fromEmbedded(){
+  const meta=JSON.parse(document.getElementById('meta').textContent);
+  const bin=atob(document.getElementById('mesh').textContent.trim());
+  const u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+  const nv=meta.nv,nf=meta.nf;
+  const q=new Uint16Array(u8.buffer,0,nv*3);
+  const pos=new Float32Array(nv*3);
+  for(let i=0;i<nv*3;i++)pos[i]=q[i]/65535*meta.scale+meta.min[i%3];
+  const col=new Float32Array(nv*3);
+  for(let i=0;i<nv*3;i++)col[i]=srgb(u8[nv*6+i]);
+  const off=nv*9,idx=new Uint32Array(u8.slice(off,off+nf*12).buffer);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(col,3));
+  g.setIndex(new THREE.BufferAttribute(idx,1));
+  show(g,meta.label||'Scan');
+}
+function srgb(v){v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);}
+
+// Minimal binary little-endian PLY reader (float/uchar vertex props, triangle list).
+function parsePLY(buf){
+  const u8=new Uint8Array(buf),dv=new DataView(buf);
+  const head=new TextDecoder().decode(u8.slice(0,4096));
+  const endAt=head.indexOf('end_header\n');
+  if(endAt<0||!head.includes('binary_little_endian'))throw new Error('Only binary little-endian PLY files are supported.');
+  const lines=head.slice(0,endAt).split('\n');
+  const els=[];let cur=null;
+  for(const l of lines){const t=l.trim().split(/\s+/);
+    if(t[0]==='element'){cur={name:t[1],n:+t[2],props:[]};els.push(cur);}
+    else if(t[0]==='property'&&cur){cur.props.push(t[1]==='list'?{list:true,ct:t[2],it:t[3],name:t[4]}:{t:t[1],name:t[2]});}}
+  const sz={char:1,uchar:1,int8:1,uint8:1,short:2,ushort:2,int16:2,uint16:2,int:4,uint:4,int32:4,uint32:4,float:4,float32:4,double:8,float64:8};
+  const rd=(t,o)=>{switch(t){case'char':case'int8':return dv.getInt8(o);case'uchar':case'uint8':return dv.getUint8(o);case'short':case'int16':return dv.getInt16(o,true);case'ushort':case'uint16':return dv.getUint16(o,true);case'int':case'int32':return dv.getInt32(o,true);case'uint':case'uint32':return dv.getUint32(o,true);case'float':case'float32':return dv.getFloat32(o,true);default:return dv.getFloat64(o,true);}};
+  let o=endAt+11;const pos=[],col=[],idx=[];
+  for(const e of els){
+    for(let i=0;i<e.n;i++){
+      const v={};
+      for(const p of e.props){
+        if(p.list){const n=rd(p.ct,o);o+=sz[p.ct];const a=[];for(let k=0;k<n;k++){a.push(rd(p.it,o));o+=sz[p.it];}v[p.name]=a;}
+        else{v[p.name]=rd(p.t,o);o+=sz[p.t];}
+      }
+      if(e.name==='vertex'){pos.push(v.x,v.y,v.z);col.push(srgb(v.red??200),srgb(v.green??200),srgb(v.blue??200));}
+      else if(e.name==='face'){const a=v.vertex_indices||v.vertex_index;for(let k=1;k+1<a.length;k++)idx.push(a[0],a[k],a[k+1]);}
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  g.setIndex(idx);
+  return g;
+}
+
+function setMode(m){mode=m;for(const k of['color','shape','wire'])document.getElementById('m-'+k).setAttribute('aria-pressed',k===m);if(mesh)mesh.material=mats[m];}
+for(const k of['color','shape','wire'])document.getElementById('m-'+k).addEventListener('click',()=>setMode(k));
+const spin=document.getElementById('spin');
+spin.addEventListener('click',()=>{controls.autoRotate=!controls.autoRotate;spin.setAttribute('aria-pressed',controls.autoRotate);});
+controls.autoRotateSpeed=2;
+document.getElementById('reset').addEventListener('click',reset);
+
+addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('over');});
+addEventListener('dragleave',e=>{if(e.target===document.getElementById('drop'))document.body.classList.remove('over');});
+addEventListener('drop',async e=>{
+  e.preventDefault();document.body.classList.remove('over');
+  const f=e.dataTransfer.files[0];if(!f)return;
+  try{show(parsePLY(await f.arrayBuffer()),f.name);}catch(err){document.getElementById('stats').textContent=err.message;}
+});
+
+function size(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+addEventListener('resize',size);size();
+renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+if(document.getElementById('meta').textContent.trim().startsWith('{'))fromEmbedded();
+else document.getElementById('load').textContent='Drop a .ply scan here';
+}
+</script>
+</body>
+</html>
