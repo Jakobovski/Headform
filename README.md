@@ -2,9 +2,16 @@
 
 App Store title: **Shapeloom: 3D Scanner LiDAR**
 
-Open-source 3D object scanner for LiDAR iPhones. Record an object once, then
-reconstruct it offline with the best algorithms we can find, on the phone or
-on a Mac. Quality first: processing may take minutes, and that is fine.
+Open-source 3D face and head scanner for iPhone, using the front TrueDepth
+(Face ID) depth camera. Record once, then reconstruct offline with the best
+algorithms we can find, on the phone or on a Mac. Quality first: processing
+may take minutes, and that is fine.
+
+The front TrueDepth sensor is much more detailed than the rear LiDAR at
+close range (about 20 to 50 cm), which makes it the right sensor for faces.
+Rear LiDAR capture for larger objects existed in the first commit and can
+come back later as a second mode; the reconstruction pipeline already
+handles both.
 
 > Status: early. The capture app, the reconstruction pipeline and the Mac
 > benchmark tool work end to end in code, but have not been tuned on real
@@ -15,8 +22,8 @@ on a Mac. Quality first: processing may take minutes, and that is fine.
 ```
  iPhone (record)                         iPhone or Mac (reconstruct, offline)
  ───────────────                         ────────────────────────────────────
- ARKit world tracking ─ poses ─┐
- LiDAR depth + confidence ─────┼─► recording folder ─► 1. coarse GPU TSDF fusion (1 cm)
+ ARKit face tracking ── poses ─┐
+ TrueDepth depth ──────────────┼─► recording folder ─► 1. coarse GPU TSDF fusion (1 cm)
  sharp keyframe photos ────────┘   manifest.json         finds the object + ground plane
                                    depth/*.f32       2. fine GPU TSDF fusion (down to 1 mm)
                                    images/*.heic        fitted around the object
@@ -29,11 +36,14 @@ on a Mac. Quality first: processing may take minutes, and that is fine.
                                                          photogrammetry on the same photos
 ```
 
-**Capture** records LiDAR depth at 15 Hz with ARKit poses and intrinsics, and
-saves a photo whenever the camera reaches a new viewpoint (4 cm or 8 degrees
-away from the last one) *and* the frame is not blurry compared with the
-recent median (variance of the Laplacian). ARKit's own scene mesh is drawn as
-a wireframe so you can see what has been covered.
+**Capture** uses ARKit face tracking with the front camera. You hold the phone
+still and turn your head. Every pose is stored relative to the head (camera
+to face anchor), so for reconstruction the head stands still and the camera
+orbits it. Every TrueDepth frame is saved as Float32 depth with its own
+calibrated intrinsics. A photo is saved whenever the viewpoint is new (2 cm or
+6 degrees from the last) *and* the frame is not blurry compared with the
+recent median (variance of the Laplacian). A guide shows how far you have
+turned left, right, up and down.
 
 **Fusion** is a dense truncated signed distance volume updated on the GPU
 (Metal, compiled at runtime so the same code runs on iPhone and Mac). Each
@@ -57,7 +67,7 @@ matters for 3D printing.
 
 ## Build and run
 
-Requirements: Xcode 16+, an iPhone with LiDAR (12 Pro or newer Pro), iOS 17+.
+Requirements: Xcode 16+, an iPhone with Face ID, iOS 17+.
 
 ```sh
 brew install xcodegen
@@ -72,9 +82,8 @@ Select your team under *Signing & Capabilities*, pick your phone and run.
 The plan for getting really good: record a set of everyday objects once, then
 iterate on the algorithms on a Mac against the same recordings.
 
-1. In the app, tap **New recording**, type the object's name and, if you can,
-   its size in millimeters (length, width, height with a ruler or calipers;
-   this becomes ground truth). Walk slowly all the way around it.
+1. In the app, tap **New face scan**, type a name, and record while turning
+   your head slowly in every direction until the guide is all green.
 2. Plug the phone into the Mac and pull everything:
    ```sh
    scripts/pull-recordings.sh dataset
@@ -93,16 +102,14 @@ iterate on the algorithms on a Mac against the same recordings.
    shapeloom photogrammetry dataset/<recording> --detail full
    ```
 
-A good dataset mixes: something small and detailed (a shoe, a figurine),
-something shiny or dark (hard for LiDAR), something thin (a mug handle,
-glasses frames), a large object (chair), and a face or head.
+A good dataset mixes lighting (window light, indoor, dim), glasses on and off,
+beards and long hair, and a few people.
 
 ## Roadmap
 
 Ordered by expected quality gain. Each step gets measured on the dataset.
 
-1. **Pose refinement.** ARKit drifts by millimeters to centimeters over a
-   loop. Refine every frame by GPU point-to-plane ICP against the fused model,
+1. **Pose refinement.** Face-anchor poses jitter by millimeters. Refine every frame by GPU point-to-plane ICP against the fused model,
    then a pose-graph loop closure. Biggest expected win for sharp geometry.
 2. **Texture atlas.** Replace vertex colors with a UV-mapped texture chosen
    per triangle from the best photo (MRF view selection plus seam leveling, as
@@ -114,8 +121,9 @@ Ordered by expected quality gain. Each step gets measured on the dataset.
    multi-view stereo to sharpen fine detail LiDAR can't resolve.
 5. **Hole filling** with screened Poisson for printable, watertight output
    even where coverage was incomplete; quadric decimation for small exports.
-6. **Face mode** using the front TrueDepth camera (sub-millimeter at 20 to 40 cm),
-   so you can scan your own face with the screen facing you.
+6. **Non-rigid handling**: faces move (blinks, expressions). Down-weight or
+   reject frames that disagree with the model, and use the ARKit face mesh
+   as a prior for the eyes and mouth.
 7. **Gaussian splat export** for photoreal viewing.
 
 ## License

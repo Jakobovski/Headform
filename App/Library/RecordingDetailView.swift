@@ -29,7 +29,7 @@ final class ReconstructionJob: ObservableObject {
         fraction = 0
         errorMessage = nil
         var options = ReconstructionOptions()
-        options.maxDimension = 320          // ~130 MB volume, comfortable on any LiDAR iPhone
+        options.maxDimension = 320          // ~130 MB volume, comfortable on any recent iPhone
         options.colorImageMaxDimension = 1440
         Task.detached(priority: .userInitiated) { [weak self, options] in
             var lastPercent = -1

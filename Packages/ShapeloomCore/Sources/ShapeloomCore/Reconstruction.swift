@@ -26,7 +26,23 @@ public struct ReconstructionOptions: Sendable {
     public var colorize = true
     public var colorImageMaxDimension = 1920
 
+    /// Apply the preset that fits how the recording was captured.
+    public var automaticPreset = true
+
     public init() {}
+
+    /// Close-range preset for front TrueDepth head scans: small volume,
+    /// sub-millimeter voxels, no ground plane, no confidence map.
+    public mutating func applyFacePreset() {
+        coarseExtent = 0.6
+        coarseVoxelSize = 0.004
+        minVoxelSize = 0.0005
+        margin = 0.015
+        removeGround = false
+        fusion.minDepth = 0.12
+        fusion.maxDepth = 0.8
+        fusion.minConfidence = 0
+    }
 }
 
 public struct ReconstructionReport: Codable, Sendable {
@@ -52,7 +68,7 @@ public struct ReconstructionReport: Codable, Sendable {
 public enum Reconstruction {
     public typealias Progress = (_ stage: String, _ fraction: Double) -> Void
 
-    public static func run(recording folder: URL, options: ReconstructionOptions = .init(),
+    public static func run(recording folder: URL, options requested: ReconstructionOptions = .init(),
                            progress: @escaping Progress = { _, _ in }) throws -> (mesh: ScanMesh, report: ReconstructionReport) {
         var timings: [String: Double] = [:]
         func timed<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
@@ -62,16 +78,17 @@ public enum Reconstruction {
         }
 
         let manifest = try CaptureManifest.load(from: folder)
+        var options = requested
+        if options.automaticPreset, manifest.captureMode == "face" { options.applyFacePreset() }
         let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
         guard !frames.isEmpty else { throw CaptureError.noFrames }
-        let depthScale = Float(manifest.depthWidth) / Float(manifest.imageWidth)
         let focus = manifest.focus
 
         func fuse(_ volume: MetalTSDFVolume, stage: String) throws {
             for (i, frame) in frames.enumerated() {
                 let depth = try manifest.loadDepth(frame, in: folder)
                 volume.integrate(depth, cameraToWorld: frame.cameraToWorldMatrix,
-                                 depthIntrinsics: frame.intrinsics(scaledBy: depthScale))
+                                 depthIntrinsics: frame.depthIntrinsics(in: manifest))
                 if i % 32 == 31 { volume.waitUntilCompleted() } // bound queued GPU memory
                 progress(stage, Double(i + 1) / Double(frames.count))
             }
@@ -134,7 +151,7 @@ public enum Reconstruction {
                         let depth = try manifest.loadDepth(kf, in: folder)
                         acc.add(mesh: mesh, image: image,
                                 imageIntrinsics: kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)),
-                                depth: depth, depthIntrinsics: kf.intrinsics(scaledBy: depthScale),
+                                depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
                                 cameraToWorld: kf.cameraToWorldMatrix,
                                 quality: 0.25 + 0.75 * kf.sharpness / maxSharpness)
                     }

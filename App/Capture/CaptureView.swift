@@ -2,24 +2,16 @@ import ARKit
 import RealityKit
 import SwiftUI
 
-/// Live camera with ARKit's own scene mesh drawn as a wireframe, so you can
-/// see which surfaces LiDAR has already covered while recording.
-struct ARCaptureContainer: UIViewRepresentable {
-    let recorder: CaptureRecorder
+/// Front-camera preview driven by face tracking.
+struct FaceCaptureContainer: UIViewRepresentable {
+    let recorder: FaceCaptureRecorder
 
     func makeUIView(context: Context) -> ARView {
         let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
-        let config = ARWorldTrackingConfiguration()
-        config.frameSemantics = [.sceneDepth]
-        config.planeDetection = [.horizontal]
-        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
-            config.sceneReconstruction = .mesh
-            view.debugOptions.insert(.showSceneUnderstanding)
-        }
         view.renderOptions.insert(.disableMotionBlur)
         view.session.delegate = recorder
         recorder.session = view.session
-        view.session.run(config)
+        view.session.run(FaceCaptureRecorder.makeConfiguration())
         return view
     }
 
@@ -32,34 +24,32 @@ struct ARCaptureContainer: UIViewRepresentable {
 
 struct CaptureView: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var recorder = CaptureRecorder()
+    @StateObject private var recorder = FaceCaptureRecorder()
     @AppStorage("lastLabel") private var label = ""
     @State private var notes = ""
-    @State private var refA = ""
-    @State private var refB = ""
-    @State private var refC = ""
     @State private var errorMessage: String?
     @State private var saving = false
     @FocusState private var editing: Bool
+    @AppStorage("voiceGuidance") private var voiceOn = true
+    @StateObject private var voice = VoiceGuide()
 
     var body: some View {
         ZStack {
-            ARCaptureContainer(recorder: recorder)
+            FaceCaptureContainer(recorder: recorder)
                 .ignoresSafeArea()
                 .onTapGesture { editing = false }
-
-            Image(systemName: "plus")
-                .font(.system(size: 28, weight: .thin))
-                .foregroundStyle(.white)
-                .shadow(radius: 2)
 
             VStack(spacing: 12) {
                 topBar
                 Spacer()
+                if recorder.isRecording { coverageGuide }
                 if !recorder.isRecording && !saving { setupCard }
                 bottomBar
             }
             .padding()
+        }
+        .onChange(of: recorder.guidance) { _, text in
+            if voiceOn { voice.say(text) }
         }
         .alert("Can't record", isPresented: .constant(errorMessage != nil)) {
             Button("OK") { errorMessage = nil }
@@ -80,34 +70,66 @@ struct CaptureView: View {
             }
             .disabled(saving)
             Spacer()
-            if let hint = recorder.trackingHint {
-                Text(hint).font(.callout).padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-            } else if let d = recorder.centerDistance {
-                Text(String(format: "%.0f cm", d * 100)).font(.callout.monospacedDigit())
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
+            Button {
+                voiceOn.toggle()
+                if !voiceOn { voice.stop() }
+            } label: {
+                Image(systemName: voiceOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .padding(10).background(.ultraThinMaterial, in: Circle())
+            }
+            Text(statusText)
+                .font(.callout.monospacedDigit())
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+    }
+
+    private var statusText: String {
+        guard recorder.faceVisible, let d = recorder.distance else { return "No face" }
+        return "\(Int((d * 100).rounded())) cm"
+    }
+
+    private var coverageGuide: some View {
+        let c = recorder.coverage
+        let goal = FaceCaptureRecorder.Coverage.goal
+        return VStack(spacing: 6) {
+            Text(recorder.guidance)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 14) {
+                coverageItem("arrow.left", c.left / goal)
+                coverageItem("arrow.right", c.right / goal)
+                coverageItem("arrow.up", c.up / (goal * 0.6))
+                coverageItem("arrow.down", c.down / (goal * 0.6))
             }
         }
+        .padding()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func coverageItem(_ symbol: String, _ fraction: Float) -> some View {
+        let done = fraction >= 1
+        return ZStack {
+            Circle().stroke(.secondary.opacity(0.3), lineWidth: 4)
+            Circle().trim(from: 0, to: CGFloat(min(max(fraction, 0), 1)))
+                .stroke(done ? Color.green : Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Image(systemName: done ? "checkmark" : symbol).font(.subheadline.bold())
+        }
+        .frame(width: 40, height: 40)
     }
 
     private var setupCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Object name (for the dataset)", text: $label)
+            TextField("Name (for the dataset)", text: $label)
                 .textFieldStyle(.roundedBorder)
                 .focused($editing)
-            HStack {
-                Text("Size mm").font(.caption).foregroundStyle(.secondary)
-                TextField("L", text: $refA).keyboardType(.decimalPad)
-                TextField("W", text: $refB).keyboardType(.decimalPad)
-                TextField("H", text: $refC).keyboardType(.decimalPad)
-            }
-            .textFieldStyle(.roundedBorder)
-            .focused($editing)
             TextField("Notes (optional)", text: $notes)
                 .textFieldStyle(.roundedBorder)
                 .focused($editing)
-            Text("Aim the crosshair at the object, tap record, then walk slowly all the way around it, high and low. Keep it 20 to 60 cm away.")
+            Text(recorder.guidance)
+                .font(.headline)
+            Text("Stay close: hold the phone 25 to 40 cm from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -137,7 +159,7 @@ struct CaptureView: View {
                     }
                 }
             }
-            .disabled(saving)
+            .disabled(saving || (!recorder.isRecording && !recorder.faceVisible))
 
             Group {
                 if saving { ProgressView().tint(.white) } else { Color.clear }
@@ -159,11 +181,9 @@ struct CaptureView: View {
                 dismiss()
             }
         } else {
-            let dims = [refA, refB, refC].compactMap { Float($0.replacingOccurrences(of: ",", with: ".")) }
             do {
                 try recorder.start(label: label.trimmingCharacters(in: .whitespaces),
-                                   notes: notes.isEmpty ? nil : notes,
-                                   referenceMM: dims.count == 3 ? dims : nil)
+                                   notes: notes.isEmpty ? nil : notes, referenceMM: nil)
             } catch {
                 errorMessage = error.localizedDescription
             }

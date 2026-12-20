@@ -13,6 +13,10 @@ public struct CaptureManifest: Codable, Sendable {
     public static let fileName = "manifest.json"
 
     public var formatVersion: Int = 1
+    /// "face": front TrueDepth camera, poses expressed in the head's
+    /// coordinate frame (ARFaceAnchor), so the head is static and the
+    /// camera appears to orbit it.
+    public var captureMode: String?
     public var createdAt: Date
     /// Dataset label, e.g. "coffee mug". Recordings are benchmark samples.
     public var label: String
@@ -32,11 +36,12 @@ public struct CaptureManifest: Codable, Sendable {
     public var groundHeight: Float?
     public var frames: [CaptureFrame]
 
-    public init(createdAt: Date, label: String = "", notes: String? = nil,
+    public init(createdAt: Date, captureMode: String? = nil, label: String = "", notes: String? = nil,
                 referenceDimensionsMM: [Float]? = nil, deviceModel: String, imageWidth: Int, imageHeight: Int,
                 depthWidth: Int, depthHeight: Int, focusPoint: SIMD3<Float>,
                 groundHeight: Float?, frames: [CaptureFrame] = []) {
         self.createdAt = createdAt
+        self.captureMode = captureMode
         self.label = label
         self.notes = notes
         self.referenceDimensionsMM = referenceDimensionsMM
@@ -89,13 +94,18 @@ public struct CaptureFrame: Codable, Sendable {
     public var intrinsics: [Float]
     public var depthFile: String
     public var confidenceFile: String
+    /// fx, fy, cx, cy in depth-map pixels, when the depth sensor has its own
+    /// calibration (TrueDepth). Otherwise `intrinsics` scaled to depth size.
+    public var depthIntrinsics: [Float]?
     /// Set for keyframes only.
     public var imageFile: String?
     /// Variance of the Laplacian of the luma image (higher is sharper).
     public var sharpness: Float
 
     public init(index: Int, timestamp: Double, cameraToWorld: [Float], intrinsics: [Float],
-                depthFile: String, confidenceFile: String, imageFile: String?, sharpness: Float) {
+                depthFile: String, confidenceFile: String, imageFile: String?, sharpness: Float,
+                depthIntrinsics: [Float]? = nil) {
+        self.depthIntrinsics = depthIntrinsics
         self.index = index
         self.timestamp = timestamp
         self.cameraToWorld = cameraToWorld
@@ -146,6 +156,12 @@ extension CaptureFrame {
         return simd_float4x4(columns: (
             SIMD4(m[0], m[1], m[2], m[3]), SIMD4(m[4], m[5], m[6], m[7]),
             SIMD4(m[8], m[9], m[10], m[11]), SIMD4(m[12], m[13], m[14], m[15])))
+    }
+
+    /// Depth-map intrinsics for this frame.
+    public func depthIntrinsics(in manifest: CaptureManifest) -> SIMD4<Float> {
+        if let k = depthIntrinsics, k.count == 4 { return SIMD4(k[0], k[1], k[2], k[3]) }
+        return intrinsics(scaledBy: Float(manifest.depthWidth) / Float(manifest.imageWidth))
     }
 
     /// Intrinsics rescaled to another resolution of the same sensor image.

@@ -30,7 +30,7 @@ struct LibraryView: View {
             .overlay {
                 if recordings.isEmpty {
                     ContentUnavailableView("No recordings yet", systemImage: "cube.transparent",
-                                           description: Text("Record an object, then reconstruct it here or on your Mac."))
+                                           description: Text("Scan your face with the front camera, then reconstruct it here or on your Mac."))
                 }
             }
             .navigationTitle("Shapeloom")
@@ -40,7 +40,7 @@ struct LibraryView: View {
                     Button {
                         capturing = true
                     } label: {
-                        Label("New recording", systemImage: "record.circle")
+                        Label("New face scan", systemImage: "faceid")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)

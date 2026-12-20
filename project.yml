@@ -22,8 +22,8 @@ targets:
         CFBundleDisplayName: Shapeloom
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
-        NSCameraUsageDescription: Shapeloom uses the camera and LiDAR scanner to record objects for 3D reconstruction.
-        UIRequiredDeviceCapabilities: [arkit, metal]
+        NSCameraUsageDescription: Shapeloom uses the front TrueDepth camera to record your face for 3D reconstruction.
+        UIRequiredDeviceCapabilities: [arkit, metal, front-facing-camera]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UILaunchScreen: {}
         UIFileSharingEnabled: true
