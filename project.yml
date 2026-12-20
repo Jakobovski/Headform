@@ -1,0 +1,39 @@
+# Generate the Xcode project with:  brew install xcodegen && xcodegen generate
+name: Shapeloom
+options:
+  bundleIdPrefix: org.shapeloom
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  ShapeloomCore:
+    path: Packages/ShapeloomCore
+targets:
+  Shapeloom:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: ShapeloomCore
+        product: ShapeloomCore
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: Shapeloom
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: Shapeloom uses the camera and LiDAR scanner to record objects for 3D reconstruction.
+        UIRequiredDeviceCapabilities: [arkit, metal]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationSupportsIndirectInputEvents: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.shapeloom.app
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        # Set your own team in Xcode (Signing & Capabilities) to run on a phone.
+        DEVELOPMENT_TEAM: ""

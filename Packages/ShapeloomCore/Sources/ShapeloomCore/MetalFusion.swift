@@ -1,0 +1,190 @@
+#if canImport(Metal)
+import Foundation
+import Metal
+import simd
+
+/// Dense TSDF volume fused on the GPU (Curless & Levoy 1996 / KinectFusion
+/// style weighted running average). Runs the same on iPhone and Mac.
+///
+/// The shader is compiled from source at runtime, so the package builds
+/// with plain `swift build` and needs no metallib step.
+public final class MetalTSDFVolume: @unchecked Sendable {
+    public struct Settings: Sendable {
+        /// Lowest ARKit confidence used (0 low, 1 medium, 2 high).
+        public var minConfidence: UInt32 = 1
+        public var minDepth: Float = 0.1
+        public var maxDepth: Float = 1.5
+        /// Caps accumulated weight so the average keeps adapting.
+        public var maxWeight: Float = 128
+        /// Rejects "flying pixels": depth jumps in the 3x3 neighborhood larger
+        /// than this fraction of the depth.
+        public var edgeThreshold: Float = 0.04
+        public init() {}
+    }
+
+    public let dimension: Int
+    public let voxelSize: Float
+    public let origin: SIMD3<Float>
+    public let truncation: Float
+    public var settings: Settings
+
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLComputePipelineState
+    private let voxelBuffer: MTLBuffer
+    public private(set) var integratedFrames = 0
+
+    public enum FusionError: Error { case noMetalDevice, outOfMemory, shaderFailed(String) }
+
+    public init(dimension: Int, voxelSize: Float, origin: SIMD3<Float>, truncation: Float,
+                settings: Settings = Settings(), device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+        guard let device, let queue = device.makeCommandQueue() else { throw FusionError.noMetalDevice }
+        self.device = device
+        self.queue = queue
+        self.dimension = dimension
+        self.voxelSize = voxelSize
+        self.origin = origin
+        self.truncation = truncation
+        self.settings = settings
+        do {
+            let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
+            pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "integrateDepth")!)
+        } catch {
+            throw FusionError.shaderFailed("\(error)")
+        }
+        let length = dimension * dimension * dimension * MemoryLayout<UInt16>.stride * 2
+        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+            throw FusionError.outOfMemory
+        }
+        memset(buffer.contents(), 0, length)
+        voxelBuffer = buffer
+    }
+
+    /// Fuses one depth frame. Work is queued on the GPU; call
+    /// `waitUntilCompleted()` before reading the volume.
+    public func integrate(_ frame: DepthFrame, cameraToWorld: simd_float4x4, depthIntrinsics k: SIMD4<Float>) {
+        guard let cmd = queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder(),
+              let depthBuf = frame.depth.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }),
+              let confBuf = frame.confidence.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) })
+        else { return }
+        var u = FusionUniforms(
+            worldToCamera: cameraToWorld.inverse,
+            intrinsics: k,
+            originAndVoxel: SIMD4(origin, voxelSize),
+            truncation: truncation, maxWeight: settings.maxWeight,
+            minDepth: settings.minDepth, maxDepth: settings.maxDepth,
+            dimension: UInt32(dimension), width: UInt32(frame.width), height: UInt32(frame.height),
+            minConfidence: settings.minConfidence,
+            edgeThreshold: settings.edgeThreshold, pad0: 0, pad1: 0, pad2: 0)
+        enc.setComputePipelineState(pipeline)
+        enc.setBuffer(voxelBuffer, offset: 0, index: 0)
+        enc.setBuffer(depthBuf, offset: 0, index: 1)
+        enc.setBuffer(confBuf, offset: 0, index: 2)
+        enc.setBytes(&u, length: MemoryLayout<FusionUniforms>.stride, index: 3)
+        let tg = MTLSize(width: 8, height: 8, depth: max(1, min(8, pipeline.maxTotalThreadsPerThreadgroup / 64)))
+        enc.dispatchThreads(MTLSize(width: dimension, height: dimension, depth: dimension), threadsPerThreadgroup: tg)
+        enc.endEncoding()
+        cmd.commit()
+        integratedFrames += 1
+    }
+
+    public func waitUntilCompleted() {
+        let cmd = queue.makeCommandBuffer()
+        cmd?.commit()
+        cmd?.waitUntilCompleted()
+    }
+
+    /// Read access to the fused volume (call after `waitUntilCompleted()`).
+    public func withGrid<R>(_ body: (TSDFGrid) throws -> R) rethrows -> R {
+        let voxels = voxelBuffer.contents().bindMemory(to: Float16.self, capacity: dimension * dimension * dimension * 2)
+        return try body(TSDFGrid(dimension: dimension, voxelSize: voxelSize, origin: origin,
+                                 voxels: UnsafePointer(voxels), colors: nil))
+    }
+
+    // Must match `FusionUniforms` in the shader byte for byte (144 bytes).
+    struct FusionUniforms {
+        var worldToCamera: simd_float4x4
+        var intrinsics: SIMD4<Float>
+        var originAndVoxel: SIMD4<Float>
+        var truncation: Float
+        var maxWeight: Float
+        var minDepth: Float
+        var maxDepth: Float
+        var dimension: UInt32
+        var width: UInt32
+        var height: UInt32
+        var minConfidence: UInt32
+        var edgeThreshold: Float
+        var pad0: Float
+        var pad1: Float
+        var pad2: Float
+    }
+
+    static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    struct FusionUniforms {
+        float4x4 worldToCamera;
+        float4 intrinsics;      // fx, fy, cx, cy in depth-map pixels
+        float4 originAndVoxel;  // world corner of voxel (0,0,0), voxel size
+        float truncation;
+        float maxWeight;
+        float minDepth;
+        float maxDepth;
+        uint dimension;
+        uint width;
+        uint height;
+        uint minConfidence;
+        float edgeThreshold;
+        float pad0, pad1, pad2;
+    };
+
+    // ARKit camera space: x right, y up, looking down -z. Depth-map pixels:
+    // u right, v down, in the sensor's landscape orientation.
+    kernel void integrateDepth(device half2 *voxels [[buffer(0)]],
+                               device const float *depth [[buffer(1)]],
+                               device const uchar *confidence [[buffer(2)]],
+                               constant FusionUniforms &u [[buffer(3)]],
+                               uint3 gid [[thread_position_in_grid]]) {
+        if (any(gid >= uint3(u.dimension))) return;
+        float3 world = u.originAndVoxel.xyz + (float3(gid) + 0.5f) * u.originAndVoxel.w;
+        float4 pc = u.worldToCamera * float4(world, 1.0f);
+        float z = -pc.z;
+        if (z < u.minDepth || z > u.maxDepth + u.truncation) return;
+
+        float2 px = float2(u.intrinsics.x * pc.x / z + u.intrinsics.z,
+                           -u.intrinsics.y * pc.y / z + u.intrinsics.w);
+        int2 ip = int2(floor(px));
+        int w = int(u.width);
+        if (ip.x < 1 || ip.y < 1 || ip.x >= w - 1 || ip.y >= int(u.height) - 1) return;
+        int i = ip.y * w + ip.x;
+        if (uint(confidence[i]) < u.minConfidence) return;
+        float d = depth[i];
+        if (!(d > u.minDepth && d < u.maxDepth)) return;
+
+        float dmin = d, dmax = d;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                float n = depth[i + dy * w + dx];
+                dmin = min(dmin, n);
+                dmax = max(dmax, n);
+            }
+        }
+        if (dmax - dmin > u.edgeThreshold * d) return;
+
+        // Signed distance along the viewing ray, positive in front of the surface.
+        float2 ray = (px - u.intrinsics.zw) / u.intrinsics.xy;
+        float sdf = (d - z) * sqrt(1.0f + dot(ray, ray));
+        if (sdf < -u.truncation) return;
+        float tsdf = min(1.0f, sdf / u.truncation);
+
+        float weight = (confidence[i] >= 2 ? 1.0f : 0.4f) * clamp(0.4f / d, 0.2f, 1.0f);
+        uint vi = (gid.z * u.dimension + gid.y) * u.dimension + gid.x;
+        float2 old = float2(voxels[vi]);
+        float newWeight = old.y + weight;
+        voxels[vi] = half2((old.x * old.y + tsdf * weight) / newWeight, min(newWeight, u.maxWeight));
+    }
+    """
+}
+#endif

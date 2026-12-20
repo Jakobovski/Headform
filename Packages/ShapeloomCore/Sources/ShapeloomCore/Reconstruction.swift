@@ -1,0 +1,189 @@
+#if canImport(Metal)
+import Foundation
+import simd
+
+public struct ReconstructionOptions: Sendable {
+    /// Pass 1 fuses a large, coarse volume around the focus point to find
+    /// the object. Pass 2 fits a fine volume tightly around it.
+    public var coarseVoxelSize: Float = 0.01
+    public var coarseExtent: Float = 1.6
+    /// Finest allowed voxel. LiDAR noise is a few mm, but averaging hundreds
+    /// of frames resolves detail below that.
+    public var minVoxelSize: Float = 0.001
+    /// Fine volume resolution cap per axis (memory is 4 bytes per voxel).
+    public var maxDimension = 384
+    public var margin: Float = 0.03
+    /// Use every Nth recorded depth frame.
+    public var frameStride = 1
+    public var fusion = MetalTSDFVolume.Settings()
+    /// Voxels with less accumulated weight count as unobserved.
+    public var minWeight: Float = 2
+    public var removeGround = true
+    public var groundClearance: Float = 0.003
+    /// Keep only the piece the user aimed at when recording started.
+    public var isolateObject = true
+    public var smoothingIterations = 4
+    public var colorize = true
+    public var colorImageMaxDimension = 1920
+
+    public init() {}
+}
+
+public struct ReconstructionReport: Codable, Sendable {
+    public var label: String
+    public var recording: String
+    public var frameCount: Int
+    public var keyframeCount: Int
+    public var voxelSizeMM: Float
+    public var dimension: Int
+    public var vertexCount: Int
+    public var triangleCount: Int
+    /// Bounding-box size, sorted largest first. Axis-aligned in ARKit world
+    /// space (gravity aligned), so it only approximates a caliper measurement.
+    public var sizeMM: [Float]
+    public var referenceMM: [Float]?
+    /// Mean absolute error of the sorted sizes against the reference.
+    public var sizeErrorMM: Float?
+    public var groundHeight: Float?
+    public var watertight: Bool
+    public var stageSeconds: [String: Double]
+}
+
+public enum Reconstruction {
+    public typealias Progress = (_ stage: String, _ fraction: Double) -> Void
+
+    public static func run(recording folder: URL, options: ReconstructionOptions = .init(),
+                           progress: @escaping Progress = { _, _ in }) throws -> (mesh: ScanMesh, report: ReconstructionReport) {
+        var timings: [String: Double] = [:]
+        func timed<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+            let start = Date()
+            defer { timings[name] = Date().timeIntervalSince(start) }
+            return try body()
+        }
+
+        let manifest = try CaptureManifest.load(from: folder)
+        let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
+        guard !frames.isEmpty else { throw CaptureError.noFrames }
+        let depthScale = Float(manifest.depthWidth) / Float(manifest.imageWidth)
+        let focus = manifest.focus
+
+        func fuse(_ volume: MetalTSDFVolume, stage: String) throws {
+            for (i, frame) in frames.enumerated() {
+                let depth = try manifest.loadDepth(frame, in: folder)
+                volume.integrate(depth, cameraToWorld: frame.cameraToWorldMatrix,
+                                 depthIntrinsics: frame.intrinsics(scaledBy: depthScale))
+                if i % 32 == 31 { volume.waitUntilCompleted() } // bound queued GPU memory
+                progress(stage, Double(i + 1) / Double(frames.count))
+            }
+            volume.waitUntilCompleted()
+        }
+
+        // Pass 1: coarse volume, locate the object and the ground.
+        let coarseDim = Int((options.coarseExtent / options.coarseVoxelSize).rounded())
+        let coarseExtent = Float(coarseDim) * options.coarseVoxelSize
+        var coarseMesh = try timed("coarse") { () throws -> ScanMesh in
+            let coarse = try MetalTSDFVolume(dimension: coarseDim, voxelSize: options.coarseVoxelSize,
+                                             origin: focus - coarseExtent / 2,
+                                             truncation: options.coarseVoxelSize * 3, settings: options.fusion)
+            try fuse(coarse, stage: "Locating object")
+            return coarse.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }
+        }
+
+        var ground: Float?
+        if options.removeGround {
+            ground = coarseMesh.estimateGroundHeight(below: focus.y) ?? manifest.groundHeight
+            if let g = ground { coarseMesh.removeTriangles(belowY: g + options.coarseVoxelSize * 1.5) }
+        }
+        if options.isolateObject { coarseMesh.keepComponent(nearestTo: focus) }
+        let objectBounds = coarseMesh.bounds ?? (min: focus - 0.15, max: focus + 0.15)
+
+        // Pass 2: fine volume around the object.
+        let lo = objectBounds.min - options.margin, hi = objectBounds.max + options.margin
+        let side = (hi - lo).max()
+        let voxel = max(side / Float(options.maxDimension), options.minVoxelSize)
+        let dim = Int((side / voxel).rounded(.up))
+        let origin = (lo + hi) / 2 - Float(dim) * voxel / 2
+        var mesh = try timed("fine") { () throws -> ScanMesh in
+            let fine = try MetalTSDFVolume(dimension: dim, voxelSize: voxel, origin: origin,
+                                           truncation: max(voxel * 4, 0.006), settings: options.fusion)
+            try fuse(fine, stage: "Fusing depth")
+            progress("Building mesh", 0)
+            return fine.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }
+        }
+
+        timed("cleanup") {
+            if let g = ground { mesh.removeTriangles(belowY: g + options.groundClearance) }
+            mesh.crop(min: lo, max: hi)
+            if options.isolateObject { mesh.keepComponent(nearestTo: focus) }
+            mesh.taubinSmooth(iterations: options.smoothingIterations)
+            mesh.recomputeNormals()
+        }
+        guard mesh.triangleCount > 0 else { throw CaptureError.noGeometry }
+
+        let keyframes = manifest.frames.filter { $0.imageFile != nil }
+        #if canImport(ImageIO)
+        if options.colorize, !keyframes.isEmpty {
+            try timed("color") {
+                let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
+                var acc = ColorAccumulator(vertexCount: mesh.vertexCount)
+                for (i, kf) in keyframes.enumerated() {
+                    try autoreleasepool {
+                        guard let file = kf.imageFile,
+                              let image = RGBAImage.load(folder.appendingPathComponent(file),
+                                                         maxDimension: options.colorImageMaxDimension) else { return }
+                        let depth = try manifest.loadDepth(kf, in: folder)
+                        acc.add(mesh: mesh, image: image,
+                                imageIntrinsics: kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)),
+                                depth: depth, depthIntrinsics: kf.intrinsics(scaledBy: depthScale),
+                                cameraToWorld: kf.cameraToWorldMatrix,
+                                quality: 0.25 + 0.75 * kf.sharpness / maxSharpness)
+                    }
+                    progress("Coloring", Double(i + 1) / Double(keyframes.count))
+                }
+                acc.apply(to: &mesh)
+            }
+        }
+        #endif
+
+        let size = mesh.bounds.map { ($0.max - $0.min) * 1000 } ?? .zero
+        let sizeMM = [size.x, size.y, size.z].sorted(by: >)
+        var sizeError: Float?
+        if let ref = manifest.referenceDimensionsMM, ref.count == 3 {
+            let r = ref.sorted(by: >)
+            sizeError = zip(sizeMM, r).map { abs($0 - $1) }.reduce(0, +) / 3
+        }
+        let report = ReconstructionReport(
+            label: manifest.label, recording: folder.lastPathComponent,
+            frameCount: frames.count, keyframeCount: keyframes.count,
+            voxelSizeMM: voxel * 1000, dimension: dim,
+            vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount,
+            sizeMM: sizeMM, referenceMM: manifest.referenceDimensionsMM, sizeErrorMM: sizeError,
+            groundHeight: ground, watertight: mesh.isWatertight, stageSeconds: timings)
+        return (mesh, report)
+    }
+
+    /// Writes PLY, OBJ, STL, USDZ and report.json into `folder`.
+    @discardableResult
+    public static func export(_ mesh: ScanMesh, report: ReconstructionReport?, to folder: URL,
+                              baseName: String = "model") throws -> [URL] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        let ply = folder.appendingPathComponent("\(baseName).ply")
+        try MeshExporter.writePLY(mesh, to: ply); urls.append(ply)
+        let obj = folder.appendingPathComponent("\(baseName).obj")
+        try MeshExporter.writeOBJ(mesh, to: obj); urls.append(obj)
+        let stl = folder.appendingPathComponent("\(baseName).stl")
+        try MeshExporter.writeSTL(mesh, to: stl); urls.append(stl)
+        #if canImport(ModelIO)
+        let usdz = folder.appendingPathComponent("\(baseName).usdz")
+        if (try? MeshExporter.writeUSDZ(mesh, to: usdz)) != nil { urls.append(usdz) }
+        #endif
+        if let report {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: folder.appendingPathComponent("report.json"))
+        }
+        return urls
+    }
+}
+#endif
