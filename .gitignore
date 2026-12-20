@@ -6,3 +6,5 @@ DerivedData/
 .swiftpm/
 Packages/*/.build/
 /dataset/
+/build/
+/Support/
