@@ -27,12 +27,6 @@ your iPhone unless you choose to share them.
 <p align="center"><em>One whole-head scan, seen from both sides.</em></p>
 
 <p align="center">
-  <img src="docs/images/scan-color.jpg" alt="Colored 3D face scan, three-quarter view" width="380">
-  <img src="docs/images/scan-shaded.jpg" alt="The same scan without color, showing the surface detail" width="380">
-</p>
-<p align="center"><em>A face scan recorded on an iPhone 16 Pro, with color and as bare geometry.</em></p>
-
-<p align="center">
   <img src="docs/images/app-viewer.jpg" alt="Spin and zoom the finished model" width="190">
   <img src="docs/images/app-side.jpg" alt="The same model from the side" width="190">
   <img src="docs/images/app-detail.jpg" alt="Build the model on the phone and export it" width="190">
