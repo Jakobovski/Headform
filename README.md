@@ -42,6 +42,11 @@ your iPhone unless you choose to share them.
   to slow down, so you never need to look at the screen while scanning.
 - **Detailed models.** Hundreds of depth frames are aligned and merged into a
   single surface with sub-millimeter resolution, colored from the sharpest photos.
+- **Fast or detailed.** Build fast for a colored mesh, or build detailed for a
+  high-resolution photo texture (about 0.2 mm per pixel) with sharp skin,
+  eyebrows and eyes. Each button shows how long it takes on your phone.
+- **Hole filling.** Whole-head scans come out closed and watertight, ready to
+  print; face scans have small gaps on the face filled.
 - **Everything on your phone.** Recording, building and viewing all happen on
   the device. Nothing is uploaded.
 - **View and share.** Spin and zoom the model in the app, then send it with the
@@ -56,8 +61,10 @@ your iPhone unless you choose to share them.
 | USDZ | iPhone, iPad and Mac: Messages, Mail, AR Quick Look, Keynote |
 | GLB | Web viewers, Android, Windows 3D Viewer, Sketchfab, Blender |
 | STL | 3D printing (Cura, PrusaSlicer, Bambu Studio). Millimeters, no color |
-| OBJ | Blender, Maya, ZBrush, MeshLab, with vertex colors |
+| OBJ | Blender, Maya, ZBrush, MeshLab, with vertex colors (detailed builds add an .mtl and the texture JPG) |
 | PLY | Full detail with normals and colors: MeshLab, CloudCompare |
+
+Detailed builds embed the photo texture in USDZ and GLB.
 
 ## Requirements
 
@@ -89,9 +96,16 @@ connections. See the [privacy policy](PRIVACY.md).
    frames removes the noise of any single one.
 4. **Mesh.** Surface Nets turns the volume into a smooth triangle mesh, which
    is cleaned up and lightly smoothed.
-5. **Color.** Each point takes its color from the sharpest photos that see it
-   most directly.
-6. **Export.** The model is written as USDZ, GLB, STL, OBJ and PLY.
+5. **Fill holes.** Edges shared by more than two triangles are cut out, then
+   each hole is patched and faired to follow the surrounding surface: every
+   hole in a whole-head scan (a round cap for the crown, a flat one for the
+   neck), only small ones on the face in a face scan.
+6. **Color.** Each point takes its color from the sharpest photos that see it
+   most directly. A detailed build also unwraps the mesh into a texture atlas
+   and paints every texel on the GPU from the few best photos of that spot:
+   lens distortion corrected, hidden views rejected against their depth,
+   exposure matched between photos, and highlights or blinks voted out.
+7. **Export.** The model is written as USDZ, GLB, STL, OBJ and PLY.
 
 ## Build and run
 
@@ -113,7 +127,7 @@ you can work on the algorithms without a phone in your hand.
 | Path | What |
 |---|---|
 | `App/` | The iOS app (SwiftUI, ARKit): capture, scan library, on-device reconstruction, viewer, sharing |
-| `Packages/HeadformCore/Sources/HeadformCore` | The pipeline: recording format, alignment, Metal fusion, Surface Nets, mesh cleanup, coloring, exporters |
+| `Packages/HeadformCore/Sources/HeadformCore` | The pipeline: recording format, alignment, Metal fusion, Surface Nets, mesh cleanup, hole filling, coloring, texture atlas and baking, exporters |
 | `Packages/HeadformCore/Sources/headform` | Mac command-line tool |
 | `Packages/HeadformCore/Tests` | Unit tests |
 | `scripts/pull-recordings.sh` | Copies recordings off an iPhone connected by USB |
@@ -129,9 +143,6 @@ Run the tests with `swift test --package-path Packages/HeadformCore`.
 
 ## Roadmap
 
-- Textured models (a UV-mapped texture in place of per-vertex color)
-- Hole filling: close every hole in whole-head scans for watertight,
-  print-ready output, and fill only small holes on the face itself in face scans
 - Better handling of blinks and changes of expression during a scan
 
 ## License
