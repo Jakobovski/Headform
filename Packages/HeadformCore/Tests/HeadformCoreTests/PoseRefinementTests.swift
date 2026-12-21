@@ -1,6 +1,6 @@
 import XCTest
 import simd
-@testable import ShapeloomCore
+@testable import HeadformCore
 
 final class PoseRefinementTests: XCTestCase {
     /// Depth image of a bumpy sphere (so rotation about its center is observable)

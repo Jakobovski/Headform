@@ -69,7 +69,7 @@ public struct CaptureManifest: Codable, Sendable {
         let confidence: [UInt8] = confData.map { [UInt8]($0) }.flatMap { $0.count == count ? $0 : nil }
             ?? [UInt8](repeating: 2, count: count)
         let frame = DepthFrame(width: depthWidth, height: depthHeight, depth: depth, confidence: confidence)
-        if let lensDistortion, ProcessInfo.processInfo.environment["SHAPELOOM_UNDISTORT"] != "0" {
+        if let lensDistortion, ProcessInfo.processInfo.environment["HEADFORM_UNDISTORT"] != "0" {
             return lensDistortion.rectify(frame)
         }
         return frame

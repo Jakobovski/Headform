@@ -100,12 +100,10 @@ Requirements: a Mac with Xcode 16 or later, and an iPhone with Face ID.
 ```sh
 brew install xcodegen
 xcodegen generate
-open Shapeloom.xcodeproj
+open Headform.xcodeproj
 ```
 
 Select your team under *Signing & Capabilities*, pick your phone and run.
-(The Xcode project and the code package still carry the project's earlier
-name, Shapeloom.)
 
 ## For developers
 
@@ -115,19 +113,19 @@ you can work on the algorithms without a phone in your hand.
 | Path | What |
 |---|---|
 | `App/` | The iOS app (SwiftUI, ARKit): capture, scan library, on-device reconstruction, viewer, sharing |
-| `Packages/ShapeloomCore/Sources/ShapeloomCore` | The pipeline: recording format, alignment, Metal fusion, Surface Nets, mesh cleanup, coloring, exporters |
-| `Packages/ShapeloomCore/Sources/shapeloom` | Mac command-line tool |
-| `Packages/ShapeloomCore/Tests` | Unit tests |
+| `Packages/HeadformCore/Sources/HeadformCore` | The pipeline: recording format, alignment, Metal fusion, Surface Nets, mesh cleanup, coloring, exporters |
+| `Packages/HeadformCore/Sources/headform` | Mac command-line tool |
+| `Packages/HeadformCore/Tests` | Unit tests |
 | `scripts/pull-recordings.sh` | Copies recordings off an iPhone connected by USB |
 
 Copy recordings from a connected iPhone and rebuild one on the Mac:
 
 ```sh
 scripts/pull-recordings.sh dataset
-swift run -c release --package-path Packages/ShapeloomCore shapeloom reconstruct dataset/<recording>
+swift run -c release --package-path Packages/HeadformCore headform reconstruct dataset/<recording>
 ```
 
-Run the tests with `swift test --package-path Packages/ShapeloomCore`.
+Run the tests with `swift test --package-path Packages/HeadformCore`.
 
 ## Roadmap
 

@@ -3,7 +3,7 @@ import AppKit
 import Metal
 import SceneKit
 import simd
-import ShapeloomCore
+import HeadformCore
 
 /// Renders a mesh from several angles into one PNG, for quick visual checks
 /// of reconstruction changes without opening a 3D viewer.

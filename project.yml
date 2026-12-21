@@ -1,21 +1,21 @@
 # Generate the Xcode project with:  brew install xcodegen && xcodegen generate
-name: Shapeloom
+name: Headform
 options:
   bundleIdPrefix: com.minskylabs
   deploymentTarget:
     iOS: "17.0"
 packages:
-  ShapeloomCore:
-    path: Packages/ShapeloomCore
+  HeadformCore:
+    path: Packages/HeadformCore
 targets:
-  Shapeloom:
+  Headform:
     type: application
     platform: iOS
     sources:
       - path: App
     dependencies:
-      - package: ShapeloomCore
-        product: ShapeloomCore
+      - package: HeadformCore
+        product: HeadformCore
     info:
       path: Support/Info.plist
       properties:

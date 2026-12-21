@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import simd
-@testable import ShapeloomCore
+@testable import HeadformCore
 
 /// Builds a TSDF for a set of spheres (union) and extracts it.
 private func extractSpheres(_ spheres: [(center: SIMD3<Float>, radius: Float)],

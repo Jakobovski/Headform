@@ -65,7 +65,7 @@ public enum GlobalRefinement {
         // Every frame should count the same in the reference model: with
         // the usual weight cap the last ~100 frames would outweigh the rest.
         var fusion = fusion
-        if let v = ProcessInfo.processInfo.environment["SHAPELOOM_GLOBAL_MAXW"].flatMap(Float.init) { fusion.maxWeight = v }
+        if let v = ProcessInfo.processInfo.environment["HEADFORM_GLOBAL_MAXW"].flatMap(Float.init) { fusion.maxWeight = v }
         else { fusion.maxWeight = settings.maxWeight }
 
         // Progress within a round: fusing is the quick part, aligning the slow one.

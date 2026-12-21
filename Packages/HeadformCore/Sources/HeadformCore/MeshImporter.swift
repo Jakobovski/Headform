@@ -16,7 +16,7 @@ public enum MeshImporter {
             header.split(separator: "\n").first { $0.hasPrefix("element \(element) ") }
                 .flatMap { Int($0.split(separator: " ")[2]) } ?? 0
         }
-        // Vertex properties, in order: Shapeloom writes x y z nx ny nz red
+        // Vertex properties, in order: Headform writes x y z nx ny nz red
         // green blue; other apps add or leave out some (no normals, an extra
         // alpha or padding byte).
         let sizes = ["char": 1, "uchar": 1, "int8": 1, "uint8": 1, "short": 2, "ushort": 2, "int16": 2, "uint16": 2,

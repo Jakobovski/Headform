@@ -1,6 +1,6 @@
 import XCTest
 import simd
-@testable import ShapeloomCore
+@testable import HeadformCore
 
 final class LensDistortionTests: XCTestCase {
     func testZeroTableIsIdentity() {

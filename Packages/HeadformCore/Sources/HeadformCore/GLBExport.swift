@@ -51,7 +51,7 @@ extension MeshExporter {
         let pbr: [String: Any] = ["baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.8]
         let material: [String: Any] = ["name": "Scan", "pbrMetallicRoughness": pbr]
         let json: [String: Any] = [
-            "asset": ["version": "2.0", "generator": "Shapeloom"],
+            "asset": ["version": "2.0", "generator": "Headform"],
             "scene": 0,
             "scenes": [["nodes": [0]]],
             "nodes": [node],

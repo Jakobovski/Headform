@@ -23,4 +23,4 @@ xcrun devicectl device copy from \
   --destination "$DEST"
 
 echo "Done. Benchmark with:"
-echo "  swift run -c release --package-path Packages/ShapeloomCore shapeloom bench \"$DEST\""
+echo "  swift run -c release --package-path Packages/HeadformCore headform bench \"$DEST\""

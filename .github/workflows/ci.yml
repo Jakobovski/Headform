@@ -12,9 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test
-        run: swift test --package-path Packages/ShapeloomCore
+        run: swift test --package-path Packages/HeadformCore
       - name: Build CLI (release)
-        run: swift build -c release --package-path Packages/ShapeloomCore --product shapeloom
+        run: swift build -c release --package-path Packages/HeadformCore --product headform
 
   ios:
     name: iOS app build
@@ -27,7 +27,7 @@ jobs:
         run: xcodegen generate
       - name: Build
         run: |
-          xcodebuild -project Shapeloom.xcodeproj -scheme Shapeloom \
+          xcodebuild -project Headform.xcodeproj -scheme Headform \
             -destination 'generic/platform=iOS' -configuration Debug \
             CODE_SIGNING_ALLOWED=NO build | tail -n 60
           exit ${PIPESTATUS[0]}

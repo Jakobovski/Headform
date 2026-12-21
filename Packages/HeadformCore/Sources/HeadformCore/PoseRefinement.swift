@@ -60,8 +60,8 @@ public enum PoseRefinement {
         let n = initialPoses.count
         var settings = settings
         let env = ProcessInfo.processInfo.environment
-        if let v = env["SHAPELOOM_ALIGN_MIN_INLIER"].flatMap(Float.init) { settings.minInlierRatio = v }
-        if let v = env["SHAPELOOM_ALIGN_BRIDGE"].flatMap(Float.init) { settings.bridgeInlierRatio = v }
+        if let v = env["HEADFORM_ALIGN_MIN_INLIER"].flatMap(Float.init) { settings.minInlierRatio = v }
+        if let v = env["HEADFORM_ALIGN_BRIDGE"].flatMap(Float.init) { settings.bridgeInlierRatio = v }
         var poses = initialPoses
         var tracked = [Bool](repeating: false, count: n)
         var shifts = [Float](repeating: 0, count: n), angles = [Float](repeating: 0, count: n)
@@ -70,7 +70,7 @@ public enum PoseRefinement {
         var rmss = [Float](repeating: 0, count: n)
         guard n > 0 else { return Result(poses: [], accepted: [], score: [], rmsMM: []) }
 
-        let debug = ProcessInfo.processInfo.environment["SHAPELOOM_DEBUG_ALIGN"] != nil
+        let debug = ProcessInfo.processInfo.environment["HEADFORM_DEBUG_ALIGN"] != nil
         var model = PointModel(voxel: settings.modelVoxel, regionMin: settings.regionMin, regionMax: settings.regionMax)
         let first = try loadFrame(0)
         let f0 = FrameMaps(depth: first.0, intrinsics: first.1, settings: settings)

@@ -184,10 +184,10 @@ public enum Reconstruction {
         }
         let env = ProcessInfo.processInfo.environment
         var allFrames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
-        // Test hook: SHAPELOOM_FAKE_UNTRACKED="a-b,c-d" marks those frame
+        // Test hook: HEADFORM_FAKE_UNTRACKED="a-b,c-d" marks those frame
         // indices as untracked, with the last tracked pose as the guess
         // (what the app stores when world tracking is unavailable).
-        if let spec = env["SHAPELOOM_FAKE_UNTRACKED"] {
+        if let spec = env["HEADFORM_FAKE_UNTRACKED"] {
             let ranges = spec.split(separator: ",").compactMap { part -> ClosedRange<Int>? in
                 let ab = part.split(separator: "-").compactMap { Int($0) }
                 return ab.count == 2 ? ab[0]...ab[1] : nil
@@ -209,22 +209,22 @@ public enum Reconstruction {
         var recover = options.recoverUntracked && untrackedCount > 0
             && options.refinePoses == true && options.globalRefinement?.start == "recorded"
             && options.refinement.regionMin != nil && options.refinement.regionMax != nil
-        if env["SHAPELOOM_RECOVER"] == "0" { recover = false }
+        if env["HEADFORM_RECOVER"] == "0" { recover = false }
         let frames = recover ? allFrames : allFrames.filter(\.isPoseTracked)
         guard frames.contains(where: \.isPoseTracked) else { throw CaptureError.noFrames }
         let focus = manifest.focus
 
         // Pose refinement: recorded poses are only a starting guess.
         // Experiment overrides.
-        if let v = env["SHAPELOOM_ANGLE_W"] { options.fusion.angleWeighting = v == "1" }
-        if let v = env["SHAPELOOM_Z2_W"] { options.fusion.depthSquaredFalloff = v == "1" }
-        if let v = env["SHAPELOOM_BILINEAR"] { options.fusion.bilinearDepth = v == "1" }
-        if let v = env["SHAPELOOM_FRAME_W"] { options.residualFrameWeights = v == "1" }
-        if let v = env["SHAPELOOM_TRUNC_VOX"].flatMap(Float.init) { options.truncationVoxels = v }
-        if let v = env["SHAPELOOM_TRUNC_FLOOR_MM"].flatMap(Float.init) { options.truncationFloor = v / 1000 }
-        if let v = env["SHAPELOOM_SMOOTH"].flatMap(Int.init) { options.smoothingIterations = v }
-        if let v = env["SHAPELOOM_MAXDIM"].flatMap(Int.init) { options.maxDimension = v }
-        if let v = env["SHAPELOOM_MINVOXEL_MM"].flatMap(Float.init) { options.minVoxelSize = v / 1000 }
+        if let v = env["HEADFORM_ANGLE_W"] { options.fusion.angleWeighting = v == "1" }
+        if let v = env["HEADFORM_Z2_W"] { options.fusion.depthSquaredFalloff = v == "1" }
+        if let v = env["HEADFORM_BILINEAR"] { options.fusion.bilinearDepth = v == "1" }
+        if let v = env["HEADFORM_FRAME_W"] { options.residualFrameWeights = v == "1" }
+        if let v = env["HEADFORM_TRUNC_VOX"].flatMap(Float.init) { options.truncationVoxels = v }
+        if let v = env["HEADFORM_TRUNC_FLOOR_MM"].flatMap(Float.init) { options.truncationFloor = v / 1000 }
+        if let v = env["HEADFORM_SMOOTH"].flatMap(Int.init) { options.smoothingIterations = v }
+        if let v = env["HEADFORM_MAXDIM"].flatMap(Int.init) { options.maxDimension = v }
+        if let v = env["HEADFORM_MINVOXEL_MM"].flatMap(Float.init) { options.minVoxelSize = v / 1000 }
         var poses = frames.map(\.cameraToWorldMatrix)
         var frameWeight = [Float](repeating: 1, count: frames.count)
         var use = frames.map(\.isPoseTracked)
@@ -233,10 +233,10 @@ public enum Reconstruction {
         var globalResidualMM: [Float]?
         if options.refinePoses == true {
             var global = options.globalRefinement
-            if env["SHAPELOOM_GLOBAL"] == "0" { global = nil }
-            if let v = env["SHAPELOOM_GLOBAL_START"] { global?.start = v }
-            if let v = env["SHAPELOOM_GLOBAL_ROUNDS"].flatMap(Int.init) { global?.rounds = v }
-            if let v = env["SHAPELOOM_GLOBAL_DROP"].flatMap(Float.init) { global?.dropWorst = v }
+            if env["HEADFORM_GLOBAL"] == "0" { global = nil }
+            if let v = env["HEADFORM_GLOBAL_START"] { global?.start = v }
+            if let v = env["HEADFORM_GLOBAL_ROUNDS"].flatMap(Int.init) { global?.rounds = v }
+            if let v = env["HEADFORM_GLOBAL_DROP"].flatMap(Float.init) { global?.dropWorst = v }
             let region = options.refinement.regionMin.flatMap { lo in options.refinement.regionMax.map { (lo, $0) } }
             if region == nil { global = nil }
 
@@ -290,7 +290,7 @@ public enum Reconstruction {
                     }
                 }
                 globalResidualMM = result.meanResidualMM
-                if env["SHAPELOOM_DEBUG_ALIGN"] != nil {
+                if env["HEADFORM_DEBUG_ALIGN"] != nil {
                     FileHandle.standardError.write("global residual mm per round: \(result.meanResidualMM)\n".data(using: .utf8)!)
                 }
 
@@ -307,7 +307,7 @@ public enum Reconstruction {
                         }
                     }
                     recoveredCount = rec.poses.count
-                    if env["SHAPELOOM_DEBUG_ALIGN"] != nil {
+                    if env["HEADFORM_DEBUG_ALIGN"] != nil {
                         FileHandle.standardError.write("recovered \(rec.poses.count) of \(untrackedCount) untracked frames (\(rec.attempted) tried), tracked median \(median) mm\n".data(using: .utf8)!)
                     }
                     if !rec.poses.isEmpty {
@@ -439,7 +439,7 @@ public enum Reconstruction {
             alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings,
             untrackedFrameCount: untrackedCount > 0 ? untrackedCount : nil,
             recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil)
-        if let path = env["SHAPELOOM_DUMP_POSES"] {
+        if let path = env["HEADFORM_DUMP_POSES"] {
             var out: [String: [Float]] = [:]
             for (i, f) in frames.enumerated() where use[i] { out[String(f.index)] = poses[i].flatColumns }
             try? JSONEncoder().encode(out).write(to: URL(fileURLWithPath: path))

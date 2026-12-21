@@ -2,7 +2,7 @@ import ARKit
 import SwiftUI
 
 @main
-struct ShapeloomApp: App {
+struct HeadformApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()

@@ -1,4 +1,4 @@
-import ShapeloomCore
+import HeadformCore
 import SceneKit
 import SwiftUI
 

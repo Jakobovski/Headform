@@ -1,18 +1,18 @@
-import ShapeloomCore
+import HeadformCore
 import Foundation
 #if os(macOS) && canImport(RealityKit)
 import RealityKit
 #endif
 
 let usage = """
-shapeloom: reconstruct Shapeloom recordings on a Mac.
+headform: reconstruct Headform recordings on a Mac.
 
 USAGE
-  shapeloom reconstruct <recording> [--out DIR] [options]
-  shapeloom bench <dataset-folder> [--out DIR] [options]
-  shapeloom photogrammetry <recording> [--out DIR] [--detail preview|reduced|medium|full|raw]
-  shapeloom info <recording>
-  shapeloom render <mesh.ply> [--out FILE.png] [--shaded] [--closeup]
+  headform reconstruct <recording> [--out DIR] [options]
+  headform bench <dataset-folder> [--out DIR] [options]
+  headform photogrammetry <recording> [--out DIR] [--detail preview|reduced|medium|full|raw]
+  headform info <recording>
+  headform render <mesh.ply> [--out FILE.png] [--shaded] [--closeup]
 
 OPTIONS
   --max-dim N        fine volume resolution cap per axis (default 384)

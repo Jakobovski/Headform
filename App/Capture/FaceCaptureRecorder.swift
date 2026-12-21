@@ -2,7 +2,7 @@ import ARKit
 import AVFoundation
 import CoreImage
 import ImageIO
-import ShapeloomCore
+import HeadformCore
 import UIKit
 import simd
 
@@ -119,7 +119,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     private var startTimestamp: TimeInterval?
     private var lastDepthTimestamp: TimeInterval = -1
     private var photoInFlight = false
-    private let io = DispatchQueue(label: "shapeloom.capture.io", qos: .userInitiated)
+    private let io = DispatchQueue(label: "headform.capture.io", qos: .userInitiated)
     private let ciContext = CIContext()
 
     static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }

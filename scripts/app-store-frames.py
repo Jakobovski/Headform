@@ -1,6 +1,6 @@
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import os
-R=os.path.expanduser('~/development/Shapeloom/docs/app-store/screenshots')
+R=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'app-store', 'screenshots')
 W,H=1320,2868
 items=[('viewer','Scan yourself in 3D','Detailed, colored models\nyou can spin and zoom'),
        ('detail','Built on your iPhone','Tap once to build the 3D model.\nNo cloud, no waiting in line'),
