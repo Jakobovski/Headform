@@ -335,6 +335,8 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             if !c.sides.contains(.right) { return "Now over to your right ear" }
             if !c.sides.contains(.top) { return "Last one. Hold the phone above your head, looking down" }
             return "That's the whole head. Bring the phone back to the front and tap stop."
+        case .object:
+            return objectGuidance(distance: d, turnSpeed: turnSpeed, recording: recording, coverage: c)
         }
     }
 
