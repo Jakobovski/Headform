@@ -4,6 +4,7 @@ struct LibraryView: View {
     @State private var recordings: [RecordingSummary] = []
     @State private var choosing = false
     @State private var scan: ScanChoice?
+    @State private var feedback = false
 
     var body: some View {
         NavigationStack {
@@ -35,6 +36,16 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Shapeloom")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        feedback = true
+                    } label: {
+                        Label("Send feedback", systemImage: "envelope")
+                    }
+                }
+            }
+            .sheet(isPresented: $feedback) { FeedbackView() }
             .navigationDestination(for: RecordingSummary.self) { RecordingDetailView(recording: $0) }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
