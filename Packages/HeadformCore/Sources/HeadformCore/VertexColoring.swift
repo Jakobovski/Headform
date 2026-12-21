@@ -100,13 +100,34 @@ public struct ColorAccumulator {
             guard iu >= 1, iv >= 1, iu < Float(image.width - 1), iv < Float(image.height - 1) else { continue }
 
             let f2 = facing * facing
-            let w = quality * f2 * f2 * f2 / (z * z)
-            sums[v] += image.sample(iu, iv) * w
+            var w = quality * f2 * f2 * f2 / (z * z)
+            let color = image.sample(iu, iv)
+            if Self.nearEdge(depth, x: Int(du), y: Int(dv), z: z) {
+                if color.min() > 130 { continue }   // a window or bright wall, not the head
+                w *= 0.02
+            }
+            sums[v] += color * w
             weights[v] += w
         }
     }
 
-    /// Writes blended colors; vertices no view saw keep their color.
+    /// Whether the surface ends within a few pixels: missing depth or
+    /// something well behind it. There the photo mixes in the background
+    /// (a bright window through the edge of the hair), so such a view only
+    /// counts where no better one exists.
+    static func nearEdge(_ depth: DepthFrame, x: Int, y: Int, z: Float) -> Bool {
+        var off = 0
+        for dy in stride(from: -6, through: 6, by: 3) {
+            for dx in stride(from: -6, through: 6, by: 3) {
+                let u = x + dx, v = y + dy
+                guard u >= 0, v >= 0, u < depth.width, v < depth.height else { continue }
+                let d = depth.depth[v * depth.width + u]
+                if !(d > 0) || d > z + 0.05 { off += 1 }
+            }
+        }
+        return off >= 6
+    }
+
     /// Whether any photo saw vertex `v`.
     public func isObserved(_ v: Int) -> Bool { v < weights.count && weights[v] > 0 }
 
@@ -148,6 +169,7 @@ public struct ColorAccumulator {
         }
     }
 
+    /// Writes blended colors; vertices no view saw keep their color.
     public func apply(to mesh: inout ScanMesh) {
         if mesh.colors.count != mesh.vertexCount {
             mesh.colors = Array(repeating: SIMD3(200, 200, 200), count: mesh.vertexCount)

@@ -42,6 +42,17 @@ public enum HeadTracking {
         public var maxShiftPerSecond: Float = 0.01
         public var maxAngle: Float = 0.08
         public var maxAnglePerSecond: Float = 0.06
+        /// A frame that lands almost entirely on the model and fits it closely
+        /// may move further: the person moved their head while the walk had
+        /// lost it.
+        public var strongOverlap: Float = 0.75
+        public var strongPoints = 4000
+        public var strongMaxShift: Float = 0.08
+        public var strongMaxAngle: Float = 0.45
+        /// Align and fuse about this many frames, evenly spread in time, plus
+        /// every frame with a photo. A whole-head recording has thousands, a
+        /// few millimeters apart; more of them cost time, not detail.
+        public var targetFrames = 1100
         public init() {}
     }
 
@@ -53,6 +64,8 @@ public enum HeadTracking {
         public var meanResidualMM: [Float]
         /// Frames placed by the face anchor to start with.
         public var anchorCount: Int
+        /// Frames looked at (the rest are skipped, see `targetFrames`).
+        public var considered: [Bool]
         public var acceptedCount: Int { accepted.filter { $0 }.count }
     }
 
@@ -135,7 +148,30 @@ public enum HeadTracking {
                              settings: Settings = .init(),
                              progress: (_ stage: String, _ fraction: Double) -> Void = { _, _ in },
                              loadFrame: (Int) throws -> (DepthFrame, SIMD4<Float>)) throws -> Result? {
-        guard let start = startingPoses(frames, settings: settings) else { return nil }
+        // Jumps are found on the full recording, before frames are skipped.
+        guard let full = startingPoses(frames, settings: settings) else { return nil }
+        let step = max(1, Int((Float(frames.count) / Float(max(settings.targetFrames, 1))).rounded(.up)))
+        let chosen = frames.indices.filter { $0 % step == 0 || frames[$0].imageFile != nil }
+        let r = try track(chosen.map { frames[$0] },
+                          start: (chosen.map { full.poses[$0] }, chosen.map { full.anchored[$0] }, chosen.map { full.segment[$0] }),
+                          regionMin: regionMin, regionMax: regionMax, fusion: fusion, global: global, settings: settings,
+                          progress: progress) { try loadFrame(chosen[$0]) }
+        guard let r else { return nil }
+        var out = Result(poses: full.poses, accepted: [Bool](repeating: false, count: frames.count),
+                         residualMM: [Float](repeating: .infinity, count: frames.count), meanResidualMM: r.meanResidualMM,
+                         anchorCount: r.anchorCount, considered: [Bool](repeating: false, count: frames.count))
+        for (k, i) in chosen.enumerated() {
+            out.poses[i] = r.poses[k]; out.accepted[i] = r.accepted[k]
+            out.residualMM[i] = r.residualMM[k]; out.considered[i] = true
+        }
+        return out
+    }
+
+    private static func track(_ frames: [CaptureFrame], start: (poses: [simd_float4x4], anchored: [Bool], segment: [Int]),
+                              regionMin: SIMD3<Float>, regionMax: SIMD3<Float>,
+                              fusion: MetalTSDFVolume.Settings, global: GlobalRefinement.Settings, settings: Settings,
+                              progress: (_ stage: String, _ fraction: Double) -> Void,
+                              loadFrame: (Int) throws -> (DepthFrame, SIMD4<Float>)) throws -> Result? {
         let n = frames.count
         let debug = ProcessInfo.processInfo.environment["HEADFORM_DEBUG_ALIGN"] != nil
         func log(_ s: @autoclosure () -> String) { if debug { FileHandle.standardError.write(Data((s() + "\n").utf8)) } }
@@ -183,39 +219,44 @@ public enum HeadTracking {
         fine.waitUntilCompleted(); coarse.waitUntilCompleted()
 
         let maxResidual = median * settings.maxResidualRatio
-        /// Aligns frame `f`; `prior` is where the phone's motion says it is,
-        /// `gap` the time since the last frame that fit.
-        func attempt(_ f: Int, prior: simd_float4x4, others: [simd_float4x4], gap: Float) throws -> Bool {
+        /// Aligns frame `f` from each of `starts`, the likeliest first; `gap`
+        /// is the time since the last frame that fit, `jumped` whether world
+        /// tracking jumped since the frame before.
+        func attempt(_ f: Int, starts: [simd_float4x4], gap: Float, jumped: Bool) throws -> Bool {
             let (d, k) = try loadFrame(f)
             let pts = GlobalRefinement.points(d, k, stride: settings.pixelStride, fusion: fusion)
-            func onHead(_ pose: simd_float4x4) -> Int {
-                pts.reduce(0) { c, p in
+            guard pts.count >= settings.minPoints else { return false }
+            /// The points that lie on the head (inside the region), camera space.
+            func onHead(_ pose: simd_float4x4) -> [SIMD3<Float>] {
+                pts.filter { p in
                     let q = pose * SIMD4(p, 1), v = SIMD3(q.x, q.y, q.z)
-                    return c + (all(v .> regionMin) && all(v .< regionMax) ? 1 : 0)
+                    return all(v .> regionMin) && all(v .< regionMax)
                 }
             }
-            guard pts.count >= settings.minPoints else { return false }
             var best: (pose: simd_float4x4, mm: Float)?
             var note = ""
             coarse.withGrid { cg in
                 fine.withGrid { fg in
                     let cs = GlobalRefinement.SDFSampler(grid: cg, truncation: coarseTrunc, minWeight: global.minWeight)
                     let fs = GlobalRefinement.SDFSampler(grid: fg, truncation: fineTrunc, minWeight: global.minWeight)
-                    for s in [prior] + others {
+                    for s in starts {
                         let rough = GlobalRefinement.align(pts, sdf: cs, start: s, iterations: 12, huber: 0.004)
-                        let (pose, res, count, _) = GlobalRefinement.align(pts, sdf: fs, start: rough.0, iterations: 10, huber: global.huber)
-                        let mm = res * 1000, overlap = Float(count) / Float(max(onHead(pose), 1))
-                        let moved = distance(pose, prior)
+                        let head = onHead(rough.0)
+                        let (pose, res, count, _) = GlobalRefinement.align(head, sdf: fs, start: rough.0, iterations: 10, huber: global.huber)
+                        let mm = res * 1000, overlap = Float(count) / Float(max(head.count, 1))
+                        let moved = distance(pose, s)
                         if debug { note += String(format: " [%.2fmm overlap %.2f n %d moved %.1fmm %.1fdeg]", mm, overlap, count, moved.shift * 1000, moved.angle * 57.3) }
-                        guard count >= settings.minPoints, overlap >= settings.minOverlap, mm <= maxResidual,
-                              moved.shift <= settings.maxShift + settings.maxShiftPerSecond * gap,
-                              moved.angle <= settings.maxAngle + settings.maxAnglePerSecond * gap else { continue }
+                        guard count >= settings.minPoints, overlap >= settings.minOverlap, mm <= maxResidual else { continue }
+                        let strong = overlap >= settings.strongOverlap && count >= settings.strongPoints
+                            && moved.shift <= settings.strongMaxShift && moved.angle <= settings.strongMaxAngle
+                        guard strong || (!jumped && moved.shift <= settings.maxShift + settings.maxShiftPerSecond * gap
+                                         && moved.angle <= settings.maxAngle + settings.maxAnglePerSecond * gap) else { continue }
                         if best == nil || mm < best!.mm { best = (pose, mm) }
                         break
                     }
                 }
             }
-            log("track \(f) \(best == nil ? "--" : "OK")\(note)")
+            log("track \(frames[f].index) \(best == nil ? "--" : "OK")\(note)")
             guard let best else { return false }
             poses[f] = best.pose; residual[f] = best.mm; accepted[f] = true
             fuse(d, k, best.pose)
@@ -234,6 +275,7 @@ public enum HeadTracking {
         }
         let total = Double(max(1, runs.reduce(0) { $0 + $1.count }))
         var done = 0.0
+        log("runs \(runs), world jumps at \((1..<n).filter { start.segment[$0] != start.segment[$0 - 1] })")
         for run in runs.sorted(by: { ($0.count, $0.lowerBound) < ($1.count, $1.lowerBound) }) {
             // One walker per end: next frame, last frame that fit, last pose.
             struct Walker { var next: Int; let step: Int; var from: Int; var fit: Int }
@@ -244,16 +286,18 @@ public enum HeadTracking {
             while left > 0, !walkers.isEmpty {
                 for w in walkers.indices where left > 0 {
                     let f = walkers[w].next, p = walkers[w].from
-                    var others: [simd_float4x4] = []
-                    let prior: simd_float4x4
-                    if start.segment[f] == start.segment[p] {
-                        prior = poses[p] * start.poses[p].inverse * start.poses[f]
-                    } else {
-                        prior = start.poses[f]      // world tracking jumped in between
-                        others = [poses[p]]
+                    let jumped = start.segment[f] != start.segment[p]
+                    // The phone's own motion since the last frame; across a
+                    // jump, the last pose carried on, then the raw guess.
+                    let prior = jumped ? poses[p] : poses[p] * start.poses[p].inverse * start.poses[f]
+                    var starts = [prior]
+                    if jumped {
+                        let q = p - walkers[w].step
+                        if q >= 0, q < n, start.segment[q] == start.segment[p] { starts.append(prior * start.poses[q].inverse * start.poses[p]) }
                     }
+                    if jumped || p != walkers[w].fit { starts.append(start.poses[f]) }
                     let gap = Float(abs(frames[f].timestamp - frames[walkers[w].fit].timestamp))
-                    if try attempt(f, prior: prior, others: others, gap: gap) { walkers[w].fit = f } else { poses[f] = prior }
+                    if try attempt(f, starts: starts, gap: gap, jumped: jumped) { walkers[w].fit = f } else { poses[f] = prior }
                     walkers[w].from = f
                     walkers[w].next += walkers[w].step
                     left -= 1; done += 1
@@ -287,7 +331,8 @@ public enum HeadTracking {
             if !(residual[i] <= maxResidual) { accepted[i] = false }
         }
         log("final: \(accepted.filter { $0 }.count) accepted, \(result.meanResidualMM)")
-        return Result(poses: poses, accepted: accepted, residualMM: residual, meanResidualMM: means, anchorCount: anchorCount)
+        return Result(poses: poses, accepted: accepted, residualMM: residual, meanResidualMM: means, anchorCount: anchorCount,
+                      considered: [Bool](repeating: true, count: n))
     }
 }
 

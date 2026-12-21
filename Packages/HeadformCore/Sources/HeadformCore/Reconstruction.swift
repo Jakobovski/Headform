@@ -27,6 +27,13 @@ public struct ReconstructionOptions: Sendable {
     /// Fine-volume truncation: this many voxels, at least the floor (meters).
     public var truncationVoxels: Float = 4
     public var truncationFloor: Float = 0.006
+    /// Whole-head scans: also fuse a coarse volume that keeps wispy hair, and
+    /// use it where the fine one saw little (see `MetalTSDFVolume.fillIn`).
+    public var hairVolume = false
+    public var hairVoxelSize: Float = 0.004
+    public var hairTruncation: Float = 0.016
+    /// How much the coarse volume counts against the fine one, in fused weight.
+    public var hairStrength: Float = 2
     /// Weight each frame by how well it fits the global model.
     public var residualFrameWeights = false
     public var colorize = true
@@ -110,10 +117,15 @@ public struct ReconstructionOptions: Sendable {
         // +z out of the face. Keep head and neck, drop shoulders and room.
         cropMin = SIMD3(-0.12, -0.17, fullHead ? -0.18 : -0.13)
         cropMax = SIMD3(0.12, 0.17, 0.17)
+        if fullHead {
+            // Room for hair tied up on top or behind.
+            cropMin!.z = -0.22
+            cropMax!.y = 0.30
+        }
         if holeFilling == nil { holeFilling = fullHead ? .wholeHead : .face }
         // Align on the head alone: the neck and shoulders don't turn with it.
         refinement.regionMin = SIMD3(-0.12, -0.12, fullHead ? -0.18 : -0.13)
-        refinement.regionMax = SIMD3(0.12, 0.17, 0.17)
+        refinement.regionMax = SIMD3(0.12, fullHead ? 0.24 : 0.17, 0.17)
         globalRefinement = GlobalRefinement.Settings()
         // Once the global refinement has the frames aligned to ~2 mm, fusion
         // can afford to keep detail: favor head-on, near, well-fitting
@@ -131,6 +143,7 @@ public struct ReconstructionOptions: Sendable {
         // so refine the recorded poses directly. Head scans walk the phone
         // around the back, where it isn't: start from frame-by-frame ICP.
         globalRefinement?.start = fullHead ? "icp" : "recorded"
+        hairVolume = fullHead
     }
 }
 
@@ -201,8 +214,8 @@ public enum Reconstruction {
                     // uses the head alone (refinement region is unchanged).
                     // Face mode only sees the front, and anything further
                     // back than the head's own crop is the chair or wall.
-                    options.cropMin = SIMD3(-0.28, -0.42, mode == "head" ? -0.20 : -0.13)
-                    options.cropMax = SIMD3(0.28, 0.17, 0.17)
+                    options.cropMin = SIMD3(-0.28, -0.42, mode == "head" ? -0.24 : -0.13)
+                    options.cropMax = SIMD3(0.28, mode == "head" ? 0.30 : 0.17, 0.17)
                     options.coarseExtent = 0.9   // the coarse pass must reach the shoulders
                 }
             case "object": options.applyLegacyObjectPreset()   // old recordings
@@ -431,6 +444,17 @@ public enum Reconstruction {
                                            truncation: max(voxel * options.truncationVoxels, options.truncationFloor), settings: options.fusion)
             try fuse(fine, stage: "Fusing depth")
             progress("Building mesh", 0)
+            if options.hairVolume, env["HEADFORM_HAIR"] != "0" {
+                var loose = options.fusion
+                loose.edgeThreshold = 0.15
+                loose.angleWeighting = false
+                let size = env["HEADFORM_HAIR_VOXEL_MM"].flatMap(Float.init).map { $0 / 1000 } ?? options.hairVoxelSize
+                let hairDim = Int((side / size).rounded(.up))
+                let hair = try MetalTSDFVolume(dimension: hairDim, voxelSize: size, origin: (lo + hi) / 2 - Float(hairDim) * size / 2,
+                                               truncation: options.hairTruncation, settings: loose)
+                try fuse(hair, stage: "Fusing depth")
+                fine.fillIn(from: hair, strength: env["HEADFORM_HAIR_STRENGTH"].flatMap(Float.init) ?? options.hairStrength, minCoarseWeight: options.minWeight)
+            }
             return fine.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }
         }
 
@@ -490,8 +514,8 @@ public enum Reconstruction {
                     progress("Coloring", Double(i + 1) / Double(keyframes.count))
                 }
                 acc.apply(to: &mesh)
-                // Patched holes no photo saw take their color from the rim.
-                let unseen = filledVertices.filter { !acc.isObserved($0) }
+                // Patched holes and other spots no photo saw take their color from around them.
+                let unseen = (options.fillHoles == false ? filledVertices : Array(0..<mesh.vertexCount)).filter { !acc.isObserved($0) }
                 if !unseen.isEmpty { HoleFilling.diffuseColors(&mesh, into: unseen) }
                 if findEyes {
                     let pose = { (f: CaptureFrame) in refinedPose[f.index] ?? f.cameraToWorldMatrix }
