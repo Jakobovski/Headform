@@ -271,8 +271,12 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         let eye = SIMD3(cameraToHead.columns.3.x, cameraToHead.columns.3.y, cameraToHead.columns.3.z)
         // Distance to the head surface: from the face anchor when visible,
         // otherwise from the TrueDepth reading at the image center.
-        let d = face != nil ? length(eye) : (frame.capturedDepthData.flatMap { Self.centerDepth($0) } ?? length(eye))
-        if distance.map({ abs($0 - d) > 0.005 }) ?? true { distance = d }
+        // With the face out of view the phone's own position estimate drifts,
+        // so it is never used for distance: no depth reading means no
+        // distance prompt at all.
+        let measured: Float? = face != nil ? length(eye) : frame.capturedDepthData.flatMap { Self.centerDepth($0) }
+        let d = measured ?? Self.unknownDistance
+        if let measured, distance.map({ abs($0 - measured) > 0.005 }) ?? true { distance = measured }
 
         let turnSpeed = angularSpeed(eye: eye, time: frame.timestamp)
         if isRecording { updateCoverage(eyeInHead: eye) }
@@ -350,13 +354,17 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     /// Best working range for TrueDepth on a face.
     static let nearLimit: Float = 0.22
     static let farLimit: Float = 0.42
+    /// Stands for "no trustworthy distance reading": no closer or farther prompt is given.
+    static let unknownDistance: Float = -1
 
     static func guidance(mode: ScanMode, distance d: Float, faceVisible: Bool, turnSpeed: Float,
                          recording: Bool, coverage c: Coverage) -> String {
         // Behind the head the camera sees hair, which sits a bit closer than the face surface.
         let near = faceVisible ? nearLimit : 0.15, far = faceVisible ? farLimit : 0.40
-        if d < near { return "A little farther away" }
-        if d > far { return "Bring the phone a bit closer" }
+        if d != unknownDistance {
+            if d < near { return "A little farther away" }
+            if d > far { return "Bring the phone a bit closer" }
+        }
         if !recording {
             return mode == .face ? "Nice, that's a good distance. Keep your eyes open and on the camera, and tap record when you're ready."
                                  : "Nice. Tap record, then keep the head still and move the phone slowly around it. It is easiest if someone else holds the phone."
@@ -446,7 +454,13 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if c != coverage { coverage = c }
     }
 
-    /// Median TrueDepth distance in a window at the image center.
+    /// Distance to the nearest surface around the image center, from the
+    /// TrueDepth map. Behind the head the center window often holds hair
+    /// with gaps and the wall behind it, so this takes the near side of the
+    /// readings (20th percentile), not the median, which the wall would pull
+    /// far and trigger a wrong "closer" prompt. Returns nil when too few
+    /// pixels have a reading, as happens on dark hair or closer than the
+    /// sensor's minimum range.
     static func centerDepth(_ depth: AVDepthData) -> Float? {
         let map = (depth.depthDataType == kCVPixelFormatType_DepthFloat32
                    ? depth : depth.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)).depthDataMap
@@ -455,15 +469,18 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         guard let base = CVPixelBufferGetBaseAddress(map) else { return nil }
         let w = CVPixelBufferGetWidth(map), h = CVPixelBufferGetHeight(map)
         let stride = CVPixelBufferGetBytesPerRow(map)
+        let half = max(20, min(w, h) / 6)
         var samples: [Float] = []
-        for y in Swift.stride(from: h / 2 - 20, to: h / 2 + 20, by: 4) {
+        var total = 0
+        for y in Swift.stride(from: max(0, h / 2 - half), to: min(h, h / 2 + half), by: 4) {
             let row = (base + y * stride).assumingMemoryBound(to: Float32.self)
-            for x in Swift.stride(from: w / 2 - 20, to: w / 2 + 20, by: 4) where row[x] > 0.05 && row[x] < 2 {
-                samples.append(row[x])
+            for x in Swift.stride(from: max(0, w / 2 - half), to: min(w, w / 2 + half), by: 4) {
+                total += 1
+                if row[x] > 0.05 && row[x] < 2 { samples.append(row[x]) }
             }
         }
-        guard !samples.isEmpty else { return nil }
-        return samples.sorted()[samples.count / 2]
+        guard total > 0, samples.count * 4 >= total else { return nil }
+        return samples.sorted()[samples.count / 5]
     }
 
     static func face(in frame: ARFrame) -> ARFaceAnchor? {
