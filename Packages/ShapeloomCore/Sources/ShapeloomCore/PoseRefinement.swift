@@ -23,6 +23,14 @@ public enum PoseRefinement {
         public var minInlierRatio: Float = 0.75
         public var maxRMS: Float = 0.0025
         public var minInliers = 1500
+        /// Bridging into new territory (the other side of the head): a frame
+        /// that only partly overlaps the model is still accepted when its fit
+        /// is decent and it lands where the phone's own tracked motion says
+        /// it should, i.e. alignment only corrected a small drift.
+        public var bridgeInlierRatio: Float = 0.45
+        public var bridgeMaxRMS: Float = 0.003
+        public var bridgeMaxShift: Float = 0.015
+        public var bridgeMaxAngle: Float = 0.1
         public init() {}
     }
 
@@ -48,6 +56,7 @@ public enum PoseRefinement {
         var rmss = [Float](repeating: 0, count: n)
         guard n > 0 else { return Result(poses: [], accepted: [], score: [], rmsMM: []) }
 
+        let debug = ProcessInfo.processInfo.environment["SHAPELOOM_DEBUG_ALIGN"] != nil
         var model = PointModel(voxel: settings.modelVoxel)
         let first = try loadFrame(0)
         let f0 = FrameMaps(depth: first.0, intrinsics: first.1, settings: settings)
@@ -88,7 +97,14 @@ public enum PoseRefinement {
             let refined = align(frame, model: model, start: best.pose, levels: 3, settings: settings)
             scores[i] = refined.score
             rmss[i] = refined.rms * 1000
-            if refined.score >= settings.minInlierRatio && refined.rms <= settings.maxRMS {
+            let prior = poses[i - 1] * initialPoses[i - 1].inverse * initialPoses[i]
+            let delta = prior.inverse * refined.pose
+            let shift = length(SIMD3(delta.columns.3.x, delta.columns.3.y, delta.columns.3.z))
+            let angle = acos(min(1, max(-1, (delta.columns.0.x + delta.columns.1.y + delta.columns.2.z - 1) / 2)))
+            let strong = refined.score >= settings.minInlierRatio && refined.rms <= settings.maxRMS
+            let bridged = refined.score >= settings.bridgeInlierRatio && refined.rms <= settings.bridgeMaxRMS
+                && shift <= settings.bridgeMaxShift && angle <= settings.bridgeMaxAngle
+            if strong || bridged {
                 poses[i] = refined.pose
                 accepted[i] = true
                 lastGood = refined.pose
@@ -96,6 +112,10 @@ public enum PoseRefinement {
                 if i % 8 == 0 { keyPoses.append(refined.pose) }
             } else {
                 poses[i] = poses[i - 1] * initialPoses[i - 1].inverse * initialPoses[i]
+            }
+            if debug {
+                FileHandle.standardError.write(String(format: "align %4d pts %6d score %.2f rms %.1fmm %@\n",
+                    i, frame.points.count, refined.score, refined.rms * 1000, accepted[i] ? "OK" : "--").data(using: .utf8)!)
             }
             progress(Double(i + 1) / Double(n))
         }

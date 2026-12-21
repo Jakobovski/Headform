@@ -65,9 +65,14 @@ extension ScanMesh {
     public mutating func keepComponent(nearestTo point: SIMD3<Float>) {
         guard !indices.isEmpty else { return }
         let root = componentRoots()
+        // Ignore specks: a stray fragment can sit closer to the focus point
+        // than the object itself (e.g. inside a full head).
+        var size = [Int32: Int]()
+        for t in stride(from: 0, to: indices.count, by: 3) { size[root[Int(indices[t])], default: 0] += 1 }
+        let minSize = max(1, (size.values.max() ?? 0) / 10)
         var bestVertex = -1
         var bestDistance = Float.infinity
-        for t in indices {
+        for t in indices where size[root[Int(t)], default: 0] >= minSize {
             let d = distance_squared(positions[Int(t)], point)
             if d < bestDistance { bestDistance = d; bestVertex = Int(t) }
         }
