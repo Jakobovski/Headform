@@ -239,7 +239,8 @@ final class TextureTests: XCTestCase {
             let r = region.weight(p)
             guard let c else { if r > 0.9 { XCTFail("eye texel unpainted") }; continue }
             if r > 0.99 {
-                XCTAssertGreaterThan(c.x, 180, "the reference photo paints the eye"); XCTAssertLessThan(c.z, 60)
+                // Color-matched toward the blend around it, but still the reference photo's.
+                XCTAssertGreaterThan(c.x, 2 * c.z, "the reference photo paints the eye")
                 inside += 1
             } else if r == 0, abs(p.x) < 0.09, abs(p.y) < 0.07 {
                 XCTAssertGreaterThan(c.z, 120, "outside the region the sharper views win")
@@ -247,6 +248,34 @@ final class TextureTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(inside, 100); XCTAssertGreaterThan(outside, 1000)
+    }
+
+    /// The reference photo's exposure and tint are matched to the blended
+    /// skin around the eye; its detail on the eye is kept.
+    func testFaceRegionPhotoIsColorMatchedToTheSkinAroundIt() {
+        let region = FaceRegion(name: "eye", center: .zero, across: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0),
+                                forward: SIMD3(0, 0, 1), radii: SIMD3(0.024, 0.017, 0.02), referenceFrame: 0)
+        var positions: [SIMD3<Float>] = [], photo: [SIMD3<Float>?] = [], blend: [SIMD3<Float>?] = []
+        let skin = SIMD3<Float>(200, 140, 120)
+        for y in stride(from: Float(-0.02), through: 0.02, by: 0.0004) {
+            for x in stride(from: Float(-0.026), through: 0.026, by: 0.0004) {
+                let p = SIMD3(x, y, 0)
+                positions.append(p)
+                // The photo: warmer and brighter skin, a dark iris in the middle.
+                let iris = simd_length(SIMD2(x, y)) < 0.005
+                photo.append(iris ? SIMD3(60, 80, 90) : skin * SIMD3(1.15, 1.0, 0.85))
+                blend.append(iris ? SIMD3(120, 110, 105) : skin)
+            }
+        }
+        let out = FaceRegions.composite([region], positions: positions, photo: photo, blend: blend)
+        for (i, p) in positions.enumerated() {
+            guard let c = out[i] else { XCTFail("unpainted"); continue }
+            if simd_length(SIMD2(p.x, p.y)) < 0.004 {
+                XCTAssertLessThan(c.x, 80, "the iris stays the photo's")
+            } else if simd_length(SIMD2(p.x, p.y)) > 0.0055, region.weight(p) > 0 {
+                XCTAssertLessThan(simd_length(c - skin), 6, "skin matches the blend at \(p)")
+            }
+        }
     }
     #endif
 }

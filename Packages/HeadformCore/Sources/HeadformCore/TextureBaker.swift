@@ -175,17 +175,19 @@ public final class TextureBaker {
         let a = accum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
         let ref = regionAccum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
         let pos = positions.contents().bindMemory(to: Float.self, capacity: 3 * count)
-        return (0..<count).map { i in
+        let blend: [SIMD3<Float>?] = (0..<count).map { i in
             let v = a[i]
-            let blend: SIMD3<Float>? = v.w > 0 ? SIMD3(v.x, v.y, v.z) / v.w * 255 : nil
-            // In a face region, crossfade from the reference photo to the blend.
-            guard !regions.isEmpty, ref[i].w > 0 else { return blend }
-            let p = SIMD3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2])
-            let r = regions.map { $0.weight(p) }.max() ?? 0
-            let photo = SIMD3(ref[i].x, ref[i].y, ref[i].z) * 255
-            guard let blend else { return photo }
-            return photo * r + blend * (1 - r)
+            return v.w > 0 ? SIMD3(v.x, v.y, v.z) / v.w * 255 : nil
         }
+        guard !regions.isEmpty else { return blend }
+        // In a face region, crossfade from the (color-matched) reference photo to the blend.
+        var photo = [SIMD3<Float>?](repeating: nil, count: count)
+        var positions = [SIMD3<Float>](repeating: .zero, count: count)
+        for i in 0..<count {
+            positions[i] = SIMD3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2])
+            if ref[i].w > 0 { photo[i] = SIMD3(ref[i].x, ref[i].y, ref[i].z) * 255 }
+        }
+        return FaceRegions.composite(regions, positions: positions, photo: photo, blend: blend)
     }
 
     /// Per-channel gain that brings one photo's exposure and white balance

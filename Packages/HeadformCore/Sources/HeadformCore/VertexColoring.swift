@@ -118,13 +118,13 @@ public struct ColorAccumulator {
                                                     dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
                                                     distortion: LensDistortion?)?) {
         guard mesh.colors.count == mesh.vertexCount else { return }
+        var photo = [SIMD3<Float>?](repeating: nil, count: mesh.vertexCount)
         for region in regions {
             guard let v = view(region.referenceFrame) else { continue }
             let worldToCamera = v.cameraToWorld.inverse
             let size = SIMD2(Float(v.image.width), Float(v.image.height))
-            for i in 0..<mesh.vertexCount {
-                let r = region.weight(mesh.positions[i])
-                guard r > 0 else { continue }
+            for i in 0..<mesh.vertexCount where photo[i] == nil {
+                guard region.weight(mesh.positions[i]) > 0 else { continue }
                 let pc = worldToCamera * SIMD4(mesh.positions[i], 1)
                 let z = -pc.z
                 guard z > 0.05 else { continue }
@@ -136,10 +136,15 @@ public struct ColorAccumulator {
                 var q = SIMD2(v.k.x * pc.x / z + v.k.z, -v.k.y * pc.y / z + v.k.w)
                 if let d = v.distortion { q = d.distortedPoint(q, size: size) }
                 guard q.x >= 1, q.y >= 1, q.x < size.x - 1, q.y < size.y - 1 else { continue }
-                let c = SIMD3<Float>(mesh.colors[i]) * (1 - r) + v.image.sample(q.x, q.y) * r
-                let k = simd_clamp(c, SIMD3(repeating: 0), SIMD3(repeating: 255))
-                mesh.colors[i] = SIMD3(UInt8(k.x.rounded()), UInt8(k.y.rounded()), UInt8(k.z.rounded()))
+                photo[i] = v.image.sample(q.x, q.y)
             }
+        }
+        let blend = mesh.colors.map { Optional(SIMD3<Float>($0)) }
+        let out = FaceRegions.composite(regions, positions: mesh.positions, photo: photo, blend: blend)
+        for i in 0..<mesh.vertexCount where photo[i] != nil {
+            guard let c = out[i] else { continue }
+            let k = simd_clamp(c, SIMD3(repeating: 0), SIMD3(repeating: 255))
+            mesh.colors[i] = SIMD3(UInt8(k.x.rounded()), UInt8(k.y.rounded()), UInt8(k.z.rounded()))
         }
     }
 

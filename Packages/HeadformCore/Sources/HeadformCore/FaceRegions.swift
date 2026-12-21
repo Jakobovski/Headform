@@ -192,3 +192,135 @@ public enum FaceRegions {
         return regions
     }
 }
+
+extension FaceRegion {
+    /// Distance from the eye opening (the visible eyeball and lash line),
+    /// in units of its half size: under 1 on the eye, about 2 at the lid crease.
+    public func openingDistance(_ p: SIMD3<Float>) -> Float {
+        let d = p - center
+        // radii.x is 0.40 x the eye spacing; the opening is about 0.24 x it
+        // wide (to each side) and 0.09 x it high.
+        let spacing = radii.x / 0.40
+        return simd_length(SIMD2(dot(d, across) / (0.24 * spacing), dot(d, up) / (0.09 * spacing)))
+    }
+}
+
+extension FaceRegions {
+    /// Composites the reference photo's colors into the blend inside each
+    /// region (0...255 colors, one per point; nil where nothing painted).
+    ///
+    /// The one photo has its own exposure, white balance and highlights, so
+    /// pasted as is the lids come out a different color than the skin around
+    /// them. Its color is matched to the blend before the crossfade: a
+    /// per-channel gain from the skin around the eye, then off the eye
+    /// opening a low-frequency correction (photo detail, blend tone) that
+    /// also tames the shiny lids. The eye itself keeps the photo's colors.
+    public static func composite(_ regions: [FaceRegion], positions: [SIMD3<Float>],
+                                 photo: [SIMD3<Float>?], blend: [SIMD3<Float>?]) -> [SIMD3<Float>?] {
+        var out = blend
+        guard !regions.isEmpty else { return out }
+        // Each point belongs to the region that weighs it most.
+        var members = [[Int]](repeating: [], count: regions.count)
+        for i in positions.indices where photo[i] != nil {
+            var best = 0, bestW: Float = 0
+            for (r, region) in regions.enumerated() {
+                let w = region.weight(positions[i])
+                if w > bestW { bestW = w; best = r }
+            }
+            if bestW > 0 { members[best].append(i) }
+        }
+        func usable(_ c: SIMD3<Float>) -> Bool { c.max() < 245 && c.min() > 20 }
+        func luma(_ c: SIMD3<Float>) -> Float { dot(c, SIMD3(0.299, 0.587, 0.114)) }
+        for (r, region) in regions.enumerated() where !members[r].isEmpty {
+            let idx = members[r]
+            let opening = idx.map { region.openingDistance(positions[$0]) }
+            // 1. Exposure and white balance, from the skin around the eye.
+            var sp = SIMD3<Float>.zero, sb = SIMD3<Float>.zero, n = 0
+            for (k, i) in idx.enumerated() where opening[k] > 1.4 {
+                guard let p = photo[i], let b = blend[i], usable(p), usable(b) else { continue }
+                sp += p; sb += b; n += 1
+            }
+            let gain = n > 50 ? simd_clamp(sb / sp, SIMD3(repeating: 0.75), SIMD3(repeating: 1.33)) : .one
+
+            // 2. Low frequencies of both off the eye opening, on a 2 mm grid in
+            // the region's frame, smoothed to about 6 mm.
+            let cell: Float = 0.002
+            let half = region.radii / cell
+            let dims = SIMD3<Int>(Int(half.x.rounded(.up)) * 2 + 1, Int(half.y.rounded(.up)) * 2 + 1, Int(half.z.rounded(.up)) * 2 + 1)
+            func cellOf(_ p: SIMD3<Float>) -> SIMD3<Float> {
+                let d = p - region.center
+                return SIMD3(dot(d, region.across), dot(d, region.up), dot(d, region.forward)) / cell
+                    + SIMD3<Float>(Float(dims.x / 2), Float(dims.y / 2), Float(dims.z / 2))
+            }
+            let total = dims.x * dims.y * dims.z
+            var gp = [SIMD4<Float>](repeating: .zero, count: total), gb = gp
+            func flat(_ c: SIMD3<Int>) -> Int? {
+                guard c.x >= 0, c.y >= 0, c.z >= 0, c.x < dims.x, c.y < dims.y, c.z < dims.z else { return nil }
+                return (c.z * dims.y + c.y) * dims.x + c.x
+            }
+            for (k, i) in idx.enumerated() where opening[k] > 1.0 {
+                guard let p = photo[i], let b = blend[i], usable(p), usable(b),
+                      let f = flat(SIMD3<Int>(cellOf(positions[i]).rounded(.down))) else { continue }
+                gp[f] += SIMD4(p * gain, 1); gb[f] += SIMD4(b, 1)
+            }
+            func smooth(_ g: [SIMD4<Float>]) -> [SIMD4<Float>] {
+                var a = g
+                for axis in 0..<3 {
+                    var next = a
+                    for z in 0..<dims.z { for y in 0..<dims.y { for x in 0..<dims.x {
+                        let c = SIMD3(x, y, z)
+                        var s = SIMD4<Float>.zero
+                        for o in -1...1 {
+                            var q = c; q[axis] += o
+                            if let f = flat(q) { s += a[f] }
+                        }
+                        next[flat(c)!] = s
+                    } } }
+                    a = next
+                }
+                return a
+            }
+            gp = smooth(gp); gb = smooth(gb)
+
+            // Trilinear lookup of the smoothed grids (cell centers at +0.5).
+            func low(_ g: [SIMD4<Float>], _ c: SIMD3<Float>) -> SIMD3<Float>? {
+                let q = c - 0.5
+                let base = SIMD3<Int>(q.rounded(.down)), t = q - q.rounded(.down)
+                var s = SIMD4<Float>.zero
+                for dz in 0...1 { for dy in 0...1 { for dx in 0...1 {
+                    guard let f = flat(base &+ SIMD3(dx, dy, dz)) else { continue }
+                    let w = (dx == 1 ? t.x : 1 - t.x) * (dy == 1 ? t.y : 1 - t.y) * (dz == 1 ? t.z : 1 - t.z)
+                    s += g[f] * w
+                } } }
+                return s.w >= 8 ? SIMD3(s.x, s.y, s.z) / s.w : nil
+            }
+            for (k, i) in idx.enumerated() {
+                guard var p = photo[i] else { continue }
+                p *= gain
+                let c = cellOf(positions[i])
+                if opening[k] > 0.7, let lowP = low(gp, c), let lowB = low(gb, c) {
+                    let strength = smoothRamp(1.0, 1.6, opening[k])
+                    let ratio = simd_clamp(lowB / simd_max(lowP, SIMD3(repeating: 1)),
+                                           SIMD3(repeating: 0.7), SIMD3(repeating: 1.4))
+                    p *= SIMD3(repeating: 1) + (ratio - 1) * strength
+                    // Shine on the lids and lid margin: compress what rises well
+                    // above the skin's tone (the eyeball's catchlight is left alone).
+                    let shine = smoothRamp(0.7, 1.1, opening[k])
+                    let limit = luma(lowB) * 1.2, l = luma(p)
+                    if l > limit {
+                        let target = limit + (l - limit) * 0.35
+                        p *= 1 + (target / l - 1) * shine
+                    }
+                }
+                let w = region.weight(positions[i])
+                if let b = blend[i] { out[i] = p * w + b * (1 - w) } else { out[i] = p }
+            }
+        }
+        return out
+    }
+}
+
+@inline(__always) func smoothRamp(_ a: Float, _ b: Float, _ x: Float) -> Float {
+    let t = simd_clamp((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+}
