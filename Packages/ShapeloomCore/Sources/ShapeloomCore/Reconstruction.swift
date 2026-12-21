@@ -108,7 +108,11 @@ public enum Reconstruction {
 
         let manifest = try CaptureManifest.load(from: folder)
         var options = requested
-        if options.automaticPreset, let mode = manifest.captureMode {
+        // Recordings from before captureMode existed were all front TrueDepth
+        // face scans (they carry their own depth intrinsics).
+        let captureMode = manifest.captureMode
+            ?? (manifest.frames.first?.depthIntrinsics != nil ? "face" : nil)
+        if options.automaticPreset, let mode = captureMode {
             switch mode {
             case "face", "head": options.applyFacePreset(fullHead: mode == "head")
             case "object": options.applyCloseObjectPreset()
