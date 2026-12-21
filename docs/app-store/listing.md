@@ -24,8 +24,8 @@ and reused for later versions.
 **Subtitle (30 max):** Your face as a 3D model
 
 **Promotional text (170 max):**
-Scan your face or whole head with the front camera and get a detailed, colored
-3D model to print, share or open in AR. Free, no account, no cloud.
+Free and open source. Scan your face or whole head with the front camera and
+get a detailed, colored 3D model to print, share or open in AR. No account, no cloud.
 
 **Keywords (100 max, 91 used):**
 `scanner,head,bust,truedepth,stl,obj,usdz,3d print,selfie,model,mesh,glasses,sculpt,printing`
@@ -36,8 +36,8 @@ Headform turns your iPhone's Face ID camera into a 3D face scanner. It records
 depth, motion and photos while you scan, then builds a detailed, colored 3D
 model of your face or whole head right on your phone.
 
-Free and open source. No account, no ads, no cloud. Your scans never leave
-your iPhone unless you share them.
+Free and open source (MIT license). No account, no ads, no cloud. Your scans
+never leave your iPhone unless you share them.
 
 TWO WAYS TO SCAN
 • Your face: hold the phone still and turn your head. The most detailed mode.
@@ -47,10 +47,10 @@ TALKS YOU THROUGH IT
 Spoken guidance tells you when to turn, tilt, slow down or come back to the
 center, because you can't see the screen while scanning yourself.
 
-QUALITY FIRST
-Headform does a real reconstruction, not a quick preview: depth fusion down to
-sub-millimeter detail, careful alignment of every depth frame, and colors taken
-from the sharpest photos. Building a model takes a minute or two.
+DETAILED MODELS
+Every depth frame is aligned and fused into a fine, sub-millimeter mesh, and
+the colors come from the sharpest photos of your scan. It all runs on your
+iPhone.
 
 SHARE AND PRINT
 • USDZ for Messages, Mail and AR Quick Look
@@ -62,8 +62,9 @@ SHARE AND PRINT
 Great for 3D-printed busts, fitting custom glasses or headwear, game and
 animation heads, and art projects.
 
-FOR MAKERS AND DEVELOPERS
-The full source code and a Mac command-line tool are on GitHub.
+OPEN SOURCE
+Headform is open source. The full source code and a Mac command-line tool are
+on GitHub: github.com/Jakobovski/Headform
 
 Needs an iPhone with Face ID.
 
