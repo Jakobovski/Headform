@@ -49,7 +49,7 @@ public final class TextureBaker {
         var pad0: Float = 0
         var referenceMask: UInt32 = 0
         var regionCount: UInt32 = 0
-        var pad: UInt32 = 0
+        var hasGainMap: UInt32 = 0
         // Per region (up to 2): center, then across/up/forward with 1/radius in w.
         var r0c = SIMD4<Float>.zero, r0x = SIMD4<Float>.zero, r0y = SIMD4<Float>.zero, r0z = SIMD4<Float>.zero
         var r1c = SIMD4<Float>.zero, r1x = SIMD4<Float>.zero, r1y = SIMD4<Float>.zero, r1z = SIMD4<Float>.zero
@@ -83,29 +83,36 @@ public final class TextureBaker {
             let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
             pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "bakeView")!)
         } catch { throw BakeError.shaderFailed("\(error)") }
+        func buffer(_ bytes: Int) -> MTLBuffer? { device.makeBuffer(length: max(bytes, 16), options: .storageModeShared) }
         func packed(_ a: [SIMD3<Float>]) -> MTLBuffer? {
-            var flat = [Float](); flat.reserveCapacity(a.count * 3)
-            for v in a { flat.append(v.x); flat.append(v.y); flat.append(v.z) }
-            return flat.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: max($0.count, 16), options: .storageModeShared) }
+            guard let b = buffer(a.count * 12) else { return nil }
+            let out = b.contents().bindMemory(to: Float.self, capacity: max(a.count * 3, 1))
+            for (i, v) in a.enumerated() { out[3 * i] = v.x; out[3 * i + 1] = v.y; out[3 * i + 2] = v.z }
+            return b
         }
-        guard let p = packed(texels.position), let n = packed(texels.normal),
-              let a = device.makeBuffer(length: max(count, 1) * 16, options: .storageModeShared),
-              let m = device.makeBuffer(length: max(count, 1) * 4, options: .storageModeShared)
+        guard let p = packed(texels.position), let n = packed(texels.normal), let a = buffer(count * 16),
+              let m = buffer(count * 4), let r = buffer(count * 4), let ra = buffer(count * 8)
         else { throw BakeError.outOfMemory }
-        memset(a.contents(), 0, a.length); memset(m.contents(), 0, m.length)
-        var ref = [Float](); ref.reserveCapacity(count * 4)
-        for c in texels.color { ref += [Float(c.x) / 255, Float(c.y) / 255, Float(c.z) / 255, 0] }
-        guard let r = ref.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: max($0.count, 16), options: .storageModeShared) })
-        else { throw BakeError.outOfMemory }
-        guard let ra = device.makeBuffer(length: max(count, 1) * 16, options: .storageModeShared) else { throw BakeError.outOfMemory }
-        memset(ra.contents(), 0, ra.length)
+        memset(a.contents(), 0, a.length); memset(m.contents(), 0, m.length); memset(ra.contents(), 0, ra.length)
+        let ref = r.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: max(count, 1))
+        for (i, c) in texels.color.enumerated() { ref[i] = SIMD4(c, 0) }
         positions = p; normals = n; accum = a; maxWeight = m; reference = r; regionAccum = ra
     }
 
     /// Adds one view. Pass 0 needs no image (it only measures weights).
     public func add(pass: Int, image: RGBAImage?, imageIntrinsics k: SIMD4<Float>, imageSize: SIMD2<Int>,
                     depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
-                    distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one, frameIndex: Int? = nil) {
+                    distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one, gainMap: GainMap? = nil,
+                    frameIndex: Int? = nil) {
+        autoreleasepool {
+            encode(pass: pass, image: image, imageIntrinsics: k, imageSize: imageSize, depth: depth, depthIntrinsics: dk,
+                   cameraToWorld: cameraToWorld, distortion: distortion, quality: quality, gain: gain, gainMap: gainMap, frameIndex: frameIndex)
+        }
+    }
+
+    private func encode(pass: Int, image: RGBAImage?, imageIntrinsics k: SIMD4<Float>, imageSize: SIMD2<Int>,
+                        depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
+                        distortion: LensDistortion?, quality: Float, gain: SIMD3<Float>, gainMap: GainMap?, frameIndex: Int?) {
         let w = imageSize.x, h = imageSize.y
         var u = Uniforms(worldToCamera: cameraToWorld.inverse, k: k, dk: dk,
                          eye: SIMD4(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z, 1),
@@ -130,6 +137,17 @@ public final class TextureBaker {
             let rMax = simd_length(simd_max(c, size - c))
             u.distortion = SIMD4(c.x, c.y, rMax, Float(d.lookupTable.count))
             lut = d.lookupTable
+        }
+        var gainTexture: MTLTexture?
+        if pass == 1, let gainMap {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: gainMap.width, height: gainMap.height, mipmapped: false)
+            desc.usage = .shaderRead
+            gainTexture = device.makeTexture(descriptor: desc)
+            gainMap.gains.map { SIMD4<Float16>(SIMD4($0, 1)) }.withUnsafeBytes {
+                gainTexture?.replace(region: MTLRegionMake2D(0, 0, gainMap.width, gainMap.height), mipmapLevel: 0,
+                                     withBytes: $0.baseAddress!, bytesPerRow: gainMap.width * 8)
+            }
+            if gainTexture != nil { u.hasGainMap = 1 }
         }
         guard let cmd = queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder(),
               let depthBuf = depth.depth.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }),
@@ -156,6 +174,7 @@ public final class TextureBaker {
         enc.setBuffer(reference, offset: 0, index: 7)
         enc.setBuffer(regionAccum, offset: 0, index: 8)
         enc.setTexture(texture, index: 0)
+        if let gainTexture { enc.setTexture(gainTexture, index: 1) }
         let tg = MTLSize(width: min(256, pipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
         enc.dispatchThreads(MTLSize(width: max(count, 1), height: 1, depth: 1), threadsPerThreadgroup: tg)
         enc.endEncoding()
@@ -171,23 +190,100 @@ public final class TextureBaker {
 
     /// Blended color per texel (0...255), or nil where no photo saw it.
     public func colors() -> [SIMD3<Float>?] {
+        var out = [SIMD3<Float>?](repeating: nil, count: count)
+        forEachColor { out[$0] = $1 }
+        return out
+    }
+
+    /// Calls `body` with every texel's color (0...255; nil where no photo saw
+    /// it), without holding a second copy of them all.
+    public func forEachColor(_ body: (Int, SIMD3<Float>?) -> Void) {
         waitUntilCompleted()
         let a = accum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
-        let ref = regionAccum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
+        let ref = regionAccum.contents().bindMemory(to: SIMD4<Float16>.self, capacity: count)
         let pos = positions.contents().bindMemory(to: Float.self, capacity: 3 * count)
-        let blend: [SIMD3<Float>?] = (0..<count).map { i in
-            let v = a[i]
-            return v.w > 0 ? SIMD3(v.x, v.y, v.z) / v.w * 255 : nil
-        }
-        guard !regions.isEmpty else { return blend }
+        func blend(_ i: Int) -> SIMD3<Float>? { a[i].w > 0 ? SIMD3(a[i].x, a[i].y, a[i].z) / a[i].w * 255 : nil }
         // In a face region, crossfade from the (color-matched) reference photo to the blend.
-        var photo = [SIMD3<Float>?](repeating: nil, count: count)
-        var positions = [SIMD3<Float>](repeating: .zero, count: count)
+        let inside = regions.isEmpty ? [] : (0..<count).filter { ref[$0].w > 0 }
+        let mixed = FaceRegions.composite(regions, positions: inside.map { SIMD3(pos[3 * $0], pos[3 * $0 + 1], pos[3 * $0 + 2]) },
+                                          photo: inside.map { SIMD3(Float(ref[$0].x), Float(ref[$0].y), Float(ref[$0].z)) * 255 },
+                                          blend: inside.map(blend))
+        var k = 0
         for i in 0..<count {
-            positions[i] = SIMD3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2])
-            if ref[i].w > 0 { photo[i] = SIMD3(ref[i].x, ref[i].y, ref[i].z) * 255 }
+            if k < inside.count, inside[k] == i { body(i, mixed[k]); k += 1 } else { body(i, blend(i)) }
         }
-        return FaceRegions.composite(regions, positions: positions, photo: photo, blend: blend)
+    }
+
+    /// Per-channel gains over the image, on a coarse grid.
+    public struct GainMap: Sendable {
+        public var width: Int
+        public var height: Int
+        public var gains: [SIMD3<Float>]
+    }
+
+    /// Brings one photo's tone in line with the vertex colors (an average
+    /// over every view) place by place. The phone tone-maps each photo
+    /// locally, and shine moves with the view, so a single gain leaves the
+    /// photo too bright here and too dark there, and the texture changes
+    /// tone where the blend goes from one photo to the next. The map only
+    /// carries what is wider than about a centimeter; detail stays the photo's.
+    public static func gainMap(mesh: ScanMesh, image: RGBAImage, imageIntrinsics k: SIMD4<Float>,
+                               depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>,
+                               cameraToWorld: simd_float4x4, distortion: LensDistortion?, global: SIMD3<Float>) -> GainMap? {
+        guard mesh.colors.count == mesh.vertexCount, mesh.normals.count == mesh.vertexCount else { return nil }
+        let w = 60, h = max(8, 60 * image.height / image.width)
+        let size = SIMD2(Float(image.width), Float(image.height))
+        let toCell = SIMD2(Float(w), Float(h)) / size
+        let worldToCamera = cameraToWorld.inverse
+        let eye = SIMD3(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z)
+        var photo = [SIMD4<Float>](repeating: .zero, count: w * h), model = photo
+        let step = max(1, mesh.vertexCount / 80000)
+        for v in stride(from: 0, to: mesh.vertexCount, by: step) {
+            let p = mesh.positions[v]
+            let pc = worldToCamera * SIMD4(p, 1)
+            let z = -pc.z
+            guard z > 0.05 else { continue }
+            let facing = dot(mesh.normals[v], normalize(eye - p))
+            guard facing > 0.25 else { continue }
+            let du = Int(dk.x * pc.x / z + dk.z), dv = Int(-dk.y * pc.y / z + dk.w)
+            guard du >= 0, dv >= 0, du < depth.width, dv < depth.height else { continue }
+            let measured = depth.depth[dv * depth.width + du]
+            guard measured > 0, abs(measured - z) < max(0.008, 0.02 * z) else { continue }
+            var q = SIMD2(k.x * pc.x / z + k.z, -k.y * pc.y / z + k.w)
+            if let distortion { q = distortion.distortedPoint(q, size: size) }
+            guard q.x > 1, q.y > 1, q.x < size.x - 1, q.y < size.y - 1 else { continue }
+            let c = image.sample(q.x, q.y), m = SIMD3<Float>(mesh.colors[v])
+            // Clipped highlights carry no tone; dark hair and nostrils do.
+            guard c.max() < 252, m.max() < 252 else { continue }
+            let i = min(h - 1, Int(q.y * toCell.y)) * w + min(w - 1, Int(q.x * toCell.x))
+            photo[i] += SIMD4(c + 4, 1) * facing; model[i] += SIMD4(m + 4, 1) * facing
+        }
+        func blur(_ a: [SIMD4<Float>]) -> [SIMD4<Float>] {
+            let kernel: [Float] = [0.06, 0.24, 0.4, 0.24, 0.06]
+            var b = a
+            for y in 0..<h { for x in 0..<w {
+                var s = SIMD4<Float>.zero
+                for o in -2...2 where x + o >= 0 && x + o < w { s += a[y * w + x + o] * kernel[o + 2] }
+                b[y * w + x] = s
+            } }
+            var c = b
+            for y in 0..<h { for x in 0..<w {
+                var s = SIMD4<Float>.zero
+                for o in -2...2 where y + o >= 0 && y + o < h { s += b[(y + o) * w + x] * kernel[o + 2] }
+                c[y * w + x] = s
+            } }
+            return c
+        }
+        photo = blur(blur(photo)); model = blur(blur(model))
+        // Where little was measured, lean on the whole photo's gain.
+        let prior: Float = 2
+        let gains = (0..<w * h).map { i -> SIMD3<Float> in
+            let p = photo[i], m = model[i]
+            let mean = p.w > 0 ? SIMD3(p.x, p.y, p.z) / p.w : SIMD3(repeating: 100)
+            let g = (SIMD3(m.x, m.y, m.z) + mean * global * prior) / (SIMD3(p.x, p.y, p.z) + mean * prior)
+            return simd_clamp(g, SIMD3(repeating: 0.4), SIMD3(repeating: 2.5))
+        }
+        return GainMap(width: w, height: h, gains: gains)
     }
 
     /// Per-channel gain that brings one photo's exposure and white balance
@@ -218,7 +314,7 @@ public final class TextureBaker {
             let c = image.sample(q.x, q.y)
             let m = SIMD3<Float>(mesh.colors[v])
             // Skip clipped highlights and near-black (hair, nostrils): no exposure information.
-            guard c.max() < 245, m.max() < 245, c.min() > 25, m.min() > 25 else { continue }
+            guard c.max() < 245, m.max() < 245, c.max() > 35, m.max() > 35 else { continue }
             sumImage += c; sumMesh += m; n += 1
         }
         guard n > 300 else { return .one }
@@ -246,7 +342,7 @@ public final class TextureBaker {
         float pad0;
         uint referenceMask;
         uint regionCount;
-        uint pad;
+        uint hasGainMap;
         float4 region[8];
     };
 
@@ -264,9 +360,10 @@ public final class TextureBaker {
                          device const float* depth [[buffer(4)]],
                          device const float* lut [[buffer(5)]],
                          constant Uniforms& u [[buffer(6)]],
-                         device const float4* reference [[buffer(7)]],
-                         device float4* regionAccum [[buffer(8)]],
+                         device const uchar4* reference [[buffer(7)]],
+                         device half4* regionAccum [[buffer(8)]],
                          texture2d<float> image [[texture(0)]],
+                         texture2d<float> gainMap [[texture(1)]],
                          uint id [[thread_position_in_grid]]) {
         if (id >= u.count) return;
         float3 p = float3(positions[3 * id], positions[3 * id + 1], positions[3 * id + 2]);
@@ -291,8 +388,9 @@ public final class TextureBaker {
         if (du < 0 || dv < 0 || du >= float(u.depthSize.x) || dv >= float(u.depthSize.y)) return;
         float measured = depth[uint(dv) * u.depthSize.x + uint(du)];
         bool noDepth = !(measured > 0);
+        float limit = max(0.008, 0.02 * z), off = fabs(measured - z);
         if (noDepth) { if (!isReference || u.pass == 0) return; }
-        else if (fabs(measured - z) > max(0.008, 0.02 * z)) return;
+        else if (off > limit) return;
 
         // Pinhole projection, then where the lens actually put that point.
         float2 q = float2(u.k.x * pc.x / z + u.k.z, -u.k.y * pc.y / z + u.k.w);
@@ -316,12 +414,22 @@ public final class TextureBaker {
         float border = min(min(q.x, q.y), min(size.x - q.x, size.y - q.y));
         if (border < 1) return;
         float w = u.params.x * pow(facing, u.params.y) / (z * z) * smoothstep(0.0, u.params.z, border);
+        // Fade toward the occlusion limit, so a view doesn't end in a hard edge.
+        if (!noDepth) w *= max(1 - smoothstep(0.4, 1.0, off / limit), 0.001);
+        // Right beside something nearer (the nose tip over the lip, seen from
+        // above) the photo may show that instead: only where nothing better did.
+        for (int dy = -4; dy <= 4; dy += 2) for (int dx = -4; dx <= 4; dx += 2) {
+            int2 t = int2(du, dv) + int2(dx, dy);
+            if (any(t < 0) || t.x >= int(u.depthSize.x) || t.y >= int(u.depthSize.y)) continue;
+            float m = depth[uint(t.y) * u.depthSize.x + uint(t.x)];
+            if (m > 0 && m < z - limit) { w *= 0.001; dy = 5; break; }
+        }
         if (u.pass == 0) {
             maxWeight[id] = max(maxWeight[id], w);
             return;
         }
         constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_edge);
-        if (isReference) regionAccum[id] = float4(image.sample(s, q).rgb * u.gain.rgb, 1);
+        if (isReference) regionAccum[id] = half4(float4(image.sample(s, q).rgb * u.gain.rgb, 1));
         if (noDepth) return;
         float best = maxWeight[id];
         if (best <= 0) return;
@@ -329,9 +437,28 @@ public final class TextureBaker {
         float f = w / best;
         float wt = w * clamp((f - 0.6 * keep) / (0.4 * keep), 0.0, 1.0);
         if (wt <= 0) return;
-        float3 color = image.sample(s, q).rgb * u.gain.rgb;
+        float3 gain = u.gain.rgb;
+        if (u.hasGainMap) {
+            constexpr sampler g(coord::normalized, filter::linear, address::clamp_to_edge);
+            gain = gainMap.sample(g, q / size).rgb;
+        }
+        float3 color = image.sample(s, q).rgb * gain;
         if (u.sigma > 0) {
-            float3 d = color - reference[id].rgb;
+            float3 d = color - float3(reference[id].rgb) / 255;
+            // Where the surface ends within a few pixels, the photo mixes in
+            // the background (a window through the edge of the hair): a color
+            // unlike the vertex color there is not the head's.
+            if (dot(d, d) > 0.09) {
+                int off = 0;
+                int2 c = int2(du, dv);
+                for (int dy = -6; dy <= 6; dy += 3) for (int dx = -6; dx <= 6; dx += 3) {
+                    int2 t = c + int2(dx, dy);
+                    if (any(t < 0) || t.x >= int(u.depthSize.x) || t.y >= int(u.depthSize.y)) continue;
+                    float m = depth[uint(t.y) * u.depthSize.x + uint(t.x)];
+                    if (!(m > 0) || m > z + 0.05) off++;
+                }
+                if (off >= 6) return;
+            }
             wt *= max(exp(-dot(d, d) / (2 * u.sigma * u.sigma * 3)), 0.02);
         }
         accum[id] += float4(color * wt, wt);

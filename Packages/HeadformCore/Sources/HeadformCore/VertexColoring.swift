@@ -37,6 +37,10 @@ public struct RGBAImage: Sendable {
     /// longer side is at most `maxDimension`. Orientation tags are ignored:
     /// pixels stay in the sensor's native layout, matching the intrinsics.
     public static func load(_ url: URL, maxDimension: Int) -> RGBAImage? {
+        autoreleasepool { decode(url, maxDimension: maxDimension) }
+    }
+
+    private static func decode(_ url: URL, maxDimension: Int) -> RGBAImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -77,7 +81,7 @@ public struct ColorAccumulator {
     ///   - quality: per-view multiplier, e.g. relative sharpness in 0...1.
     public mutating func add(mesh: ScanMesh, image: RGBAImage, imageIntrinsics k: SIMD4<Float>,
                              depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>,
-                             cameraToWorld: simd_float4x4, quality: Float) {
+                             cameraToWorld: simd_float4x4, quality: Float, distortion: LensDistortion? = nil) {
         let worldToCamera = cameraToWorld.inverse
         let eye = SIMD3(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z)
         let hasNormals = mesh.normals.count == mesh.vertexCount
@@ -96,17 +100,56 @@ public struct ColorAccumulator {
             let facing = hasNormals ? dot(mesh.normals[v], normalize(eye - p)) : 1
             guard facing > 0.2 else { continue }
 
-            let iu = k.x * pc.x / z + k.z, iv = -k.y * pc.y / z + k.w
+            var q = SIMD2(k.x * pc.x / z + k.z, -k.y * pc.y / z + k.w)
+            if let distortion { q = distortion.distortedPoint(q, size: SIMD2(Float(image.width), Float(image.height))) }
+            let iu = q.x, iv = q.y
             guard iu >= 1, iv >= 1, iu < Float(image.width - 1), iv < Float(image.height - 1) else { continue }
 
             let f2 = facing * facing
-            let w = quality * f2 * f2 * f2 / (z * z)
-            sums[v] += image.sample(iu, iv) * w
+            var w = quality * f2 * f2 * f2 / (z * z)
+            let color = image.sample(iu, iv)
+            if Self.nearEdge(depth, x: Int(du), y: Int(dv), z: z) {
+                if color.min() > 130 { continue }   // a window or bright wall, not the head
+                w *= 0.02
+            }
+            if Self.besideNearer(depth, x: Int(du), y: Int(dv), z: z) { w *= 0.001 }
+            sums[v] += color * w
             weights[v] += w
         }
     }
 
-    /// Writes blended colors; vertices no view saw keep their color.
+    /// Whether the surface ends within a few pixels: missing depth or
+    /// something well behind it. There the photo mixes in the background
+    /// (a bright window through the edge of the hair), so such a view only
+    /// counts where no better one exists.
+    static func nearEdge(_ depth: DepthFrame, x: Int, y: Int, z: Float) -> Bool {
+        var off = 0
+        for dy in stride(from: -6, through: 6, by: 3) {
+            for dx in stride(from: -6, through: 6, by: 3) {
+                let u = x + dx, v = y + dy
+                guard u >= 0, v >= 0, u < depth.width, v < depth.height else { continue }
+                let d = depth.depth[v * depth.width + u]
+                if !(d > 0) || d > z + 0.05 { off += 1 }
+            }
+        }
+        return off >= 6
+    }
+
+    /// Whether something clearly nearer is a few pixels away: beside it the
+    /// photo may show that instead (the nose tip over the lip, from above).
+    static func besideNearer(_ depth: DepthFrame, x: Int, y: Int, z: Float) -> Bool {
+        let limit = max(0.01, 0.025 * z)
+        for dy in stride(from: -4, through: 4, by: 2) {
+            for dx in stride(from: -4, through: 4, by: 2) {
+                let u = x + dx, v = y + dy
+                guard u >= 0, v >= 0, u < depth.width, v < depth.height else { continue }
+                let d = depth.depth[v * depth.width + u]
+                if d > 0, d < z - limit { return true }
+            }
+        }
+        return false
+    }
+
     /// Whether any photo saw vertex `v`.
     public func isObserved(_ v: Int) -> Bool { v < weights.count && weights[v] > 0 }
 
@@ -148,6 +191,7 @@ public struct ColorAccumulator {
         }
     }
 
+    /// Writes blended colors; vertices no view saw keep their color.
     public func apply(to mesh: inout ScanMesh) {
         if mesh.colors.count != mesh.vertexCount {
             mesh.colors = Array(repeating: SIMD3(200, 200, 200), count: mesh.vertexCount)

@@ -156,7 +156,10 @@ public enum GlobalRefinement {
                 var lo = d, hi = d
                 for j in [i - 1, i + 1, i - w, i + w] { lo = min(lo, depth.depth[j]); hi = max(hi, depth.depth[j]) }
                 guard hi - lo < fusion.edgeThreshold * d else { continue }
-                out.append(SIMD3((Float(x) - k.z) / k.x * d, -(Float(y) - k.w) / k.y * d, -d))
+                // Pixel centers at +0.5, as fusion samples them: half a pixel
+                // apart, every frame lands beside the model it is aligned to,
+                // and a walk around the head drifts.
+                out.append(SIMD3((Float(x) + 0.5 - k.z) / k.x * d, -(Float(y) + 0.5 - k.w) / k.y * d, -d))
             }
         }
         return out

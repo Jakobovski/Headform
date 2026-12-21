@@ -190,7 +190,7 @@ public enum PoseRefinement {
             let s = settings.pixelStride
             gridWidth = depth.width / s
             gridHeight = depth.height / s
-            fx = k.x / Float(s); fy = k.y / Float(s); cx = k.z / Float(s); cy = k.w / Float(s)
+            fx = k.x / Float(s); fy = k.y / Float(s); cx = (k.z - 0.5) / Float(s); cy = (k.w - 0.5) / Float(s)   // pixel centers at +0.5
             let gw = gridWidth, gh = gridHeight
             var grid = [SIMD3<Float>](repeating: SIMD3(.nan, .nan, .nan), count: gw * gh)
             for gy in 0..<gh {

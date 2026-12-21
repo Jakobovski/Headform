@@ -10,7 +10,9 @@ import simd
 /// the mesh under it can be a few hundred thousand triangles instead of a
 /// million, which keeps the files small enough to send.
 extension ScanMesh {
-    public func simplified(toTriangles target: Int) -> ScanMesh {
+    /// `importance` (default 1) scales the error around a point: where it is
+    /// larger, triangles stay smaller.
+    public func simplified(toTriangles target: Int, importance: ((SIMD3<Float>) -> Float)? = nil) -> ScanMesh {
         guard triangleCount > target, target > 0 else { return self }
         let vCount = vertexCount
         var pos = positions.map { SIMD3<Double>($0) }
@@ -36,7 +38,8 @@ extension ScanMesh {
         for (i, t) in tris.enumerated() {
             vt[Int(t.x)].append(Int32(i)); vt[Int(t.y)].append(Int32(i)); vt[Int(t.z)].append(Int32(i))
             if let p = plane(t) {
-                let q = outer(p)
+                let scale = importance.map { Double($0(positions[Int(t.x)])) } ?? 1
+                let q = outer(p) * scale
                 quadric[Int(t.x)] += q; quadric[Int(t.y)] += q; quadric[Int(t.z)] += q
             }
         }

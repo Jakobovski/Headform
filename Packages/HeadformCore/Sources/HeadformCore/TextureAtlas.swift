@@ -144,6 +144,19 @@ public enum TextureAtlas {
 
         // Fold tiny charts (noise in hair, leftovers) into a neighboring chart
         // that also faces their way: each chart costs padding in the atlas.
+        // Not where they would land on texels the neighbor already uses: the
+        // inside of a nostril would be painted onto the lip.
+        var occupied = [[Int64: Int32]?](repeating: nil, count: charts.count)
+        func cells(_ t: Int32, _ axis: Int) -> [Int64] {
+            let (u, v) = basis(axis)
+            let q = (0..<3).map { k -> SIMD2<Float> in
+                let p = P[Int(I[3 * Int(t) + k])]
+                return SIMD2(dot(p, u), dot(p, v)) / probe
+            }
+            var out: [Int64] = []
+            forEachCell(q[0], q[1], q[2]) { x, y in out.append(Int64(x) << 32 | Int64(UInt32(bitPattern: Int32(y)))) }
+            return out
+        }
         for _ in 0..<4 {
             var merged = false
             for c in charts.indices where !charts[c].isEmpty && charts[c].count < 400 {
@@ -159,6 +172,19 @@ public enum TextureAtlas {
                     guard charts[ti].count >= charts[c].count else { continue }
                     let axis = axes[Int(label[Int(charts[ti][0])])]
                     guard charts[c].allSatisfy({ dot(faceNormal[Int($0)], axis) > 0.1 }) else { continue }
+                    let targetAxis = Int(label[Int(charts[ti][0])])
+                    if occupied[ti] == nil {
+                        var used = [Int64: Int32]()
+                        for t in charts[ti] { for key in cells(t, targetAxis) { used[key] = t } }
+                        occupied[ti] = used
+                    }
+                    let mine = charts[c].map { ($0, cells($0, targetAxis)) }
+                    let clash = mine.contains { t, keys in
+                        keys.contains { key in occupied[ti]![key].map { simd_distance(centroid[Int($0)], centroid[Int(t)]) > 0.003 } ?? false }
+                    }
+                    if clash { continue }
+                    for (t, keys) in mine { for key in keys { occupied[ti]![key] = t } }
+                    occupied[c] = nil
                     for t in charts[c] { chartOf[Int(t)] = target; label[Int(t)] = label[Int(charts[ti][0])] }
                     charts[ti] += charts[c]
                     charts[c] = []
@@ -169,6 +195,12 @@ public enum TextureAtlas {
             if !merged { break }
         }
         charts.removeAll { $0.isEmpty }
+        // Where small ripples still share a texel, the outermost surface is the
+        // one that is seen: texels are painted in triangle order, so it goes last.
+        for c in charts.indices {
+            let axis = axes[Int(label[Int(charts[c][0])])]
+            charts[c] = charts[c].map { ($0, dot(centroid[Int($0)], axis)) }.sorted { $0.1 < $1.1 }.map(\.0)
+        }
         for (c, tris) in charts.enumerated() { for t in tris { chartOf[Int(t)] = Int32(c) } }
 
         // Chart extents in the plane (meters).
@@ -328,6 +360,23 @@ public enum TextureAtlas {
         all.index.reserveCapacity(total); all.position.reserveCapacity(total); all.normal.reserveCapacity(total)
         all.color.reserveCapacity(total)
         for p in parts { all.index += p.index; all.position += p.position; all.normal += p.normal; all.color += p.color }
+        // A sliver can miss every texel center. If it is a chart of its own,
+        // nothing would ever paint the texel it samples and it would show
+        // black, so give it the one under its middle.
+        var covered = [Bool](repeating: false, count: size * size)
+        for i in all.index { covered[Int(i)] = true }
+        for t in 0..<tCount {
+            let i = (0..<3).map { Int(mesh.indices[3 * t + $0]) }
+            let uv = (mesh.uvs[i[0]] + mesh.uvs[i[1]] + mesh.uvs[i[2]]) / 3 * Float(size)
+            let x = Int(uv.x), y = Int(uv.y)
+            guard x >= 0, y >= 0, x < size, y < size, !covered[y * size + x] else { continue }
+            covered[y * size + x] = true
+            all.index.append(UInt32(y * size + x))
+            all.position.append((mesh.positions[i[0]] + mesh.positions[i[1]] + mesh.positions[i[2]]) / 3)
+            all.normal.append(hasNormals ? normalizeSafe(mesh.normals[i[0]] + mesh.normals[i[1]] + mesh.normals[i[2]]) : .zero)
+            let c = hasColors ? i.reduce(SIMD3<Float>.zero) { $0 + SIMD3<Float>(mesh.colors[$1]) } / 3 : SIMD3(repeating: 200)
+            all.color.append(SIMD3<UInt8>(c.rounded(.toNearestOrAwayFromZero)))
+        }
         return all
     }
 
