@@ -16,7 +16,7 @@ and reused for later versions.
 | Secondary category | Graphics & Design |
 | Price | Free, all territories |
 | Age rating | 4+ (answer "None" / "No" to every question) |
-| Copyright | 2026 Shapeloom contributors |
+| Copyright | 2026 MinskyLabs LLC |
 | Version | 1.0.0 |
 
 ## Text
