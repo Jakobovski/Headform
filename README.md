@@ -22,15 +22,21 @@ your iPhone unless you choose to share them.
 ## Screenshots
 
 <p align="center">
+  <img src="docs/images/scan-sides.jpg" alt="Whole-head 3D scan seen from the right, front right, front left and left" width="100%">
+</p>
+<p align="center"><em>One whole-head scan, seen from both sides.</em></p>
+
+<p align="center">
   <img src="docs/images/scan-color.jpg" alt="Colored 3D face scan, three-quarter view" width="380">
   <img src="docs/images/scan-shaded.jpg" alt="The same scan without color, showing the surface detail" width="380">
 </p>
-<p align="center"><em>A face scan recorded and built on an iPhone 16 Pro, with color and as bare geometry.</em></p>
+<p align="center"><em>A face scan recorded on an iPhone 16 Pro, with color and as bare geometry.</em></p>
 
 <p align="center">
-  <img src="docs/images/app-viewer.jpg" alt="Spin and zoom the finished model" width="250">
-  <img src="docs/images/app-detail.jpg" alt="Build the model on the phone and export it" width="250">
-  <img src="docs/images/app-library.jpg" alt="Your scans, stored only on your phone" width="250">
+  <img src="docs/images/app-viewer.jpg" alt="Spin and zoom the finished model" width="190">
+  <img src="docs/images/app-side.jpg" alt="The same model from the side" width="190">
+  <img src="docs/images/app-detail.jpg" alt="Build the model on the phone and export it" width="190">
+  <img src="docs/images/app-library.jpg" alt="Your scans, stored only on your phone" width="190">
 </p>
 
 ## Features
