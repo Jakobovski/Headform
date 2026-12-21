@@ -55,6 +55,7 @@ struct ExportSection: View {
     let files: [URL]
     @State private var zipURL: URL?
     @State private var zipError: String?
+    @State private var zipping = false
 
     var body: some View {
         let formats = ExportFormat.sorted(files)
@@ -86,20 +87,50 @@ struct ExportSection: View {
                 ShareLink(item: zipURL) {
                     Label("All formats as one .zip", systemImage: "doc.zipper")
                 }
-            } else if let zipError {
-                Text(zipError).font(.caption).foregroundStyle(.red)
+            } else if zipping {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Making the .zip").foregroundStyle(.secondary)
+                }
+            } else {
+                // Made on request: zipping copies every file, far too slow to
+                // do each time the page opens.
+                Button {
+                    startZip()
+                } label: {
+                    Label("Make one .zip with all formats", systemImage: "doc.zipper")
+                }
+                if let zipError {
+                    Text(zipError).font(.caption).foregroundStyle(.red)
+                }
             }
         } header: {
             Text("Share and export")
         } footer: {
             Text("The share sheet can also save to Files, AirDrop to a Mac, or open the model in another app.")
         }
-        .task(id: files) { makeZip() }
+        .onChange(of: files) { zipURL = nil }
+    }
+
+    private func startZip() {
+        guard !files.isEmpty, !zipping else { return }
+        zipping = true
+        zipError = nil
+        let files = files, safeName = safeName
+        Task.detached(priority: .userInitiated) {
+            let outcome = Self.makeZip(files: files, safeName: safeName)
+            await MainActor.run {
+                zipping = false
+                switch outcome {
+                case .success(let url): zipURL = url
+                case .failure(let error): zipError = error.localizedDescription
+                }
+            }
+        }
     }
 
     /// Zips the files with the system's built-in archiver (no dependencies).
-    private func makeZip() {
-        guard !files.isEmpty else { return }
+    private nonisolated static func makeZip(files: [URL], safeName: String) -> Result<URL, Error> {
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)/\(safeName)")
         do {
@@ -113,9 +144,10 @@ struct ExportSection: View {
                 if (try? fm.copyItem(at: zipped, to: dest)) != nil { result = dest }
             }
             try? fm.removeItem(at: staging.deletingLastPathComponent())
-            if let result { zipURL = result } else { zipError = coordinatorError?.localizedDescription ?? "Couldn't make the zip." }
+            if let result { return .success(result) }
+            return .failure(coordinatorError ?? CocoaError(.fileWriteUnknown))
         } catch {
-            zipError = error.localizedDescription
+            return .failure(error)
         }
     }
 
