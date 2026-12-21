@@ -117,3 +117,30 @@ public struct ColorAccumulator {
         }
     }
 }
+
+#if canImport(ImageIO)
+import UniformTypeIdentifiers
+
+extension RGBAImage {
+    /// Encodes as JPEG (quality 0...1) or PNG (quality nil).
+    public var cgImage: CGImage? {
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    public func encoded(jpegQuality: Double? = 0.9) -> Data? {
+        let data = NSMutableData()
+        let type = (jpegQuality == nil ? UTType.png : UTType.jpeg).identifier as CFString
+        guard let cg = cgImage,
+              let dest = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
+        var props: [CFString: Any] = [:]
+        if let q = jpegQuality { props[kCGImageDestinationLossyCompressionQuality] = q }
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return data as Data
+    }
+}
+#endif

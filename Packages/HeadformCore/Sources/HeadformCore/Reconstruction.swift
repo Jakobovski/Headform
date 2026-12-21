@@ -30,6 +30,10 @@ public struct ReconstructionOptions: Sendable {
     public var residualFrameWeights = false
     public var colorize = true
     public var colorImageMaxDimension = 1920
+    /// Bake a photo texture of this size (texels per side) on top of the
+    /// vertex colors; nil: vertex colors only.
+    public var textureSize: Int?
+    public var texture = TextureBaker.Settings()
     /// Re-align every depth frame to the model (ICP) before fusing, and skip
     /// frames that don't fit. nil: on for face and head scans.
     public var refinePoses: Bool?
@@ -144,6 +148,10 @@ public struct ReconstructionReport: Codable, Sendable {
     /// were aligned to the model and used (nil when there were none).
     public var untrackedFrameCount: Int? = nil
     public var recoveredFrameCount: Int? = nil
+    /// Baked texture: texels per side, chart count, texel size on the surface (mm).
+    public var textureSize: Int? = nil
+    public var textureCharts: Int? = nil
+    public var texelSizeMM: Float? = nil
 }
 
 public enum Reconstruction {
@@ -398,6 +406,7 @@ public enum Reconstruction {
 
         // Keyframes whose frame was rejected by alignment would paint the wrong colors.
         let keyframes = manifest.frames.filter { $0.imageFile != nil && (refinedCount == nil || refinedPose[$0.index] != nil) }
+        var textureInfo: (charts: Int, texelMM: Float, size: Int)?
         #if canImport(ImageIO)
         if options.colorize, !keyframes.isEmpty {
             try timed("color") {
@@ -420,6 +429,61 @@ public enum Reconstruction {
                 acc.apply(to: &mesh)
             }
         }
+        #if canImport(Metal)
+        if let size = options.textureSize, options.colorize, !keyframes.isEmpty {
+            let atlas = timed("unwrap") { TextureAtlas.unwrap(mesh, size: size) }
+            var textured = atlas.mesh
+            let texels = timed("rasterize") { TextureAtlas.rasterize(textured, size: size) }
+            let baker = try TextureBaker(texels: texels, settings: options.texture)
+            let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
+            let equalize = ProcessInfo.processInfo.environment["HEADFORM_EXPOSURE"] != "0"
+            func view(_ kf: CaptureFrame, pass: Int, image: RGBAImage?) throws {
+                let w = image?.width ?? manifest.imageWidth, h = image?.height ?? manifest.imageHeight
+                let k = kf.intrinsics(scaledBy: Float(w) / Float(manifest.imageWidth))
+                let depth = try manifest.loadDepth(kf, in: folder)
+                let pose = refinedPose[kf.index] ?? kf.cameraToWorldMatrix
+                var gain = SIMD3<Float>.one
+                if pass == 1, equalize, let image {
+                    gain = TextureBaker.exposureGain(mesh: textured, image: image, imageIntrinsics: k, depth: depth,
+                                                     depthIntrinsics: kf.depthIntrinsics(in: manifest),
+                                                     cameraToWorld: pose, distortion: manifest.lensDistortion)
+                }
+                baker.add(pass: pass, image: image, imageIntrinsics: k, imageSize: SIMD2(w, h),
+                          depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
+                          cameraToWorld: pose, distortion: manifest.lensDistortion,
+                          quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, gain: gain)
+            }
+            try timed("bake") {
+                for (i, kf) in keyframes.enumerated() {
+                    try view(kf, pass: 0, image: nil)
+                    progress("Texture: choosing views", Double(i + 1) / Double(keyframes.count))
+                }
+                for (i, kf) in keyframes.enumerated() {
+                    try autoreleasepool {
+                        guard let file = kf.imageFile,
+                              let image = RGBAImage.load(folder.appendingPathComponent(file), maxDimension: 8192) else { return }
+                        try view(kf, pass: 1, image: image)
+                    }
+                    progress("Texture: painting", Double(i + 1) / Double(keyframes.count))
+                }
+            }
+            timed("compose") {
+                var image = RGBAImage(width: size, height: size, pixels: [UInt8](repeating: 0, count: size * size * 4))
+                var filled = [Bool](repeating: false, count: size * size)
+                for (i, c) in baker.colors().enumerated() {
+                    let rgb = c.map { simd_clamp($0, SIMD3(repeating: 0), SIMD3(repeating: 255)) } ?? SIMD3<Float>(texels.color[i])
+                    let t = Int(texels.index[i])
+                    image.pixels[4 * t] = UInt8(rgb.x.rounded()); image.pixels[4 * t + 1] = UInt8(rgb.y.rounded())
+                    image.pixels[4 * t + 2] = UInt8(rgb.z.rounded()); image.pixels[4 * t + 3] = 255
+                    filled[t] = true
+                }
+                TextureAtlas.dilate(&image, filled: &filled, iterations: 4)
+                textured.texture = image
+            }
+            mesh = textured
+            textureInfo = (atlas.chartCount, atlas.texelSize * 1000, size)
+        }
+        #endif
         #endif
 
         let size = mesh.bounds.map { ($0.max - $0.min) * 1000 } ?? .zero
@@ -438,7 +502,8 @@ public enum Reconstruction {
             groundHeight: ground, watertight: mesh.isWatertight,
             alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings,
             untrackedFrameCount: untrackedCount > 0 ? untrackedCount : nil,
-            recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil)
+            recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil,
+            textureSize: textureInfo?.size, textureCharts: textureInfo?.charts, texelSizeMM: textureInfo?.texelMM)
         if let path = env["HEADFORM_DUMP_POSES"] {
             var out: [String: [Float]] = [:]
             for (i, f) in frames.enumerated() where use[i] { out[String(f.index)] = poses[i].flatColumns }
@@ -453,10 +518,24 @@ public enum Reconstruction {
                               baseName: String = "model") throws -> [URL] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var urls: [URL] = []
+        // A baked texture goes beside the meshes; PLY and OBJ point at it, GLB embeds it.
+        var textureFile: String?
+        #if canImport(ImageIO)
+        let textureURL = folder.appendingPathComponent("\(baseName)_texture.jpg")
+        if mesh.uvs.count == mesh.vertexCount, let data = mesh.texture?.encoded(jpegQuality: 0.9) {
+            try data.write(to: textureURL, options: .atomic)
+            textureFile = textureURL.lastPathComponent
+            urls.append(textureURL)
+        } else {
+            try? FileManager.default.removeItem(at: textureURL)
+        }
+        #endif
         let ply = folder.appendingPathComponent("\(baseName).ply")
-        try MeshExporter.writePLY(mesh, to: ply); urls.append(ply)
+        try MeshExporter.writePLY(mesh, to: ply, textureFile: textureFile); urls.append(ply)
         let obj = folder.appendingPathComponent("\(baseName).obj")
-        try MeshExporter.writeOBJ(mesh, to: obj); urls.append(obj)
+        try MeshExporter.writeOBJ(mesh, to: obj, textureFile: textureFile); urls.append(obj)
+        let mtl = folder.appendingPathComponent("\(baseName).mtl")
+        if textureFile != nil { urls.append(mtl) } else { try? FileManager.default.removeItem(at: mtl) }
         let stl = folder.appendingPathComponent("\(baseName).stl")
         try MeshExporter.writeSTL(mesh, to: stl); urls.append(stl)
         let glb = folder.appendingPathComponent("\(baseName).glb")

@@ -25,6 +25,8 @@ OPTIONS
   --keep-all         keep every piece, not just the scanned object
   --no-color         skip projecting photo colors
   --no-align         use recorded poses as-is (skip ICP alignment)
+  --texture          bake a photo texture (UV map) instead of only vertex colors
+  --texture-size N   texture size in pixels per side (default 4096; implies --texture)
   --distortion-from R rectify depth with the lens distortion table of recording R
                      (same phone), for recordings made before it was saved
 
@@ -47,6 +49,9 @@ var outDir: String?
 var detail = "full"
 var shaded = false
 var closeup = false
+var useTexture = true
+var view: (center: SIMD3<Float>, radius: Float, yaw: [Float], pitch: Float)?
+var renderSize = 768
 var options = ReconstructionOptions()
 var i = 0
 func value() -> String {
@@ -68,6 +73,8 @@ while i < args.count {
     case "--no-color": options.colorize = false
     case "--no-align": options.refinePoses = false
     case "--keep-shoulders": options.keepShoulders = true
+    case "--texture": options.textureSize = options.textureSize ?? 4096
+    case "--texture-size": options.textureSize = Int(value()) ?? 4096
     case "--distortion-from":
         let path = (value() as NSString).expandingTildeInPath
         guard let m = try? CaptureManifest.load(from: URL(fileURLWithPath: path)), let d = m.lensDistortion else {
@@ -77,6 +84,13 @@ while i < args.count {
     case "--detail": detail = value()
     case "--shaded": shaded = true
     case "--closeup": closeup = true
+    case "--vertex-colors": useTexture = false
+    case "--view":
+        // cx,cy,cz,radius,pitch,yaw1[,yaw2...] in meters / degrees (pitch as eye height factor)
+        let v = value().split(separator: ",").compactMap { Float($0) }
+        guard v.count >= 6 else { fail("--view needs cx,cy,cz,radius,pitch,yaw...") }
+        view = (SIMD3(v[0], v[1], v[2]), v[3], Array(v[5...]), v[4])
+    case "--size": renderSize = Int(value()) ?? 768
     case "-h", "--help": print(usage); exit(0)
     default:
         if args[i].hasPrefix("--") { fail("unknown option \(args[i])") }
@@ -198,7 +212,8 @@ case "render":
     let input = url(path)
     let out = outDir.map(url) ?? input.deletingPathExtension().appendingPathExtension("png")
     do {
-        try MeshRenderer.render(try MeshImporter.readPLY(input), to: out, shaded: shaded, closeup: closeup)
+        try MeshRenderer.render(try MeshImporter.readPLY(input), to: out, size: renderSize, shaded: shaded, closeup: closeup,
+                                useTexture: useTexture, view: view)
         print("Wrote \(out.path)")
     } catch { fail("\(error)") }
     #else

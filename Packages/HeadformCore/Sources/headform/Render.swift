@@ -10,7 +10,8 @@ import HeadformCore
 enum MeshRenderer {
     static func render(_ mesh: ScanMesh, to url: URL, size: Int = 768,
                        yawDegrees: [Float] = [-60, 0, 60], shaded: Bool = false,
-                       closeup: Bool = false) throws {
+                       closeup: Bool = false, useTexture: Bool = true,
+                       view: (center: SIMD3<Float>, radius: Float, yaw: [Float], pitch: Float)? = nil) throws {
         guard let bounds = mesh.bounds else { throw CaptureError.noGeometry }
         var center = (bounds.min + bounds.max) / 2
         var radius = length(bounds.max - bounds.min) / 2
@@ -24,12 +25,20 @@ enum MeshRenderer {
             yawDegrees = [-35, 0, 35]
         }
 
+        var pitch: Float = closeup ? 0 : 0.12
+        if let view {
+            center = view.center; radius = view.radius; yawDegrees = view.yaw; pitch = view.pitch
+        }
+        let textured = useTexture && !shaded && mesh.texture != nil && mesh.uvs.count == mesh.vertexCount
+
         let scene = SCNScene()
         scene.background.contents = NSColor(calibratedWhite: 0.12, alpha: 1)
         let vertices = SCNGeometrySource(vertices: mesh.positions.map { SCNVector3($0.x, $0.y, $0.z) })
         let normals = SCNGeometrySource(normals: mesh.normals.map { SCNVector3($0.x, $0.y, $0.z) })
         var sources = [vertices, normals]
-        if !shaded, mesh.colors.count == mesh.vertexCount {
+        if textured {
+            sources.append(SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat(1 - $0.y)) }))
+        } else if !shaded, mesh.colors.count == mesh.vertexCount {
             let floats = mesh.colors.flatMap { [Float($0.x) / 255, Float($0.y) / 255, Float($0.z) / 255] }
             sources.append(SCNGeometrySource(
                 data: floats.withUnsafeBufferPointer { Data(buffer: $0) }, semantic: .color,
@@ -38,7 +47,9 @@ enum MeshRenderer {
         }
         let geometry = SCNGeometry(sources: sources, elements: [SCNGeometryElement(indices: mesh.indices, primitiveType: .triangles)])
         let material = SCNMaterial()
-        material.diffuse.contents = shaded ? NSColor(calibratedWhite: 0.85, alpha: 1) : NSColor.white
+        material.diffuse.contents = shaded ? NSColor(calibratedWhite: 0.85, alpha: 1)
+            : textured ? mesh.texture!.cgImage as Any : NSColor.white
+        material.diffuse.mipFilter = .linear
         material.lightingModel = .blinn
         material.specular.contents = NSColor(calibratedWhite: shaded ? 0.25 : 0.05, alpha: 1)
         geometry.materials = [material]
@@ -75,7 +86,7 @@ enum MeshRenderer {
         sheet.lockFocus()
         for (i, yaw) in yawDegrees.enumerated() {
             let a = yaw * .pi / 180
-            let eye = center + SIMD3(sin(a), closeup ? 0 : 0.12, cos(a)) * distance
+            let eye = center + SIMD3(sin(a), pitch, cos(a)) * distance
             camera.position = SCNVector3(eye.x, eye.y, eye.z)
             camera.look(at: SCNVector3(center.x, center.y, center.z))
             let image = renderer.snapshot(atTime: 0, with: CGSize(width: size, height: size), antialiasingMode: .multisampling4X)

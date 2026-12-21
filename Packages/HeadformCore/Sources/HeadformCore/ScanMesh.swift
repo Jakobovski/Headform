@@ -8,6 +8,10 @@ public struct ScanMesh: Sendable {
     public var normals: [SIMD3<Float>]
     public var colors: [SIMD3<UInt8>]
     public var indices: [UInt32]
+    /// Texture coordinates per vertex (glTF convention: origin top left,
+    /// v down), when the mesh has a baked texture.
+    public var uvs: [SIMD2<Float>] = []
+    public var texture: RGBAImage?
 
     public init(
         positions: [SIMD3<Float>] = [],

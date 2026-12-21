@@ -38,6 +38,7 @@ public enum MeshImporter {
         let hasNormals = ["nx", "ny", "nz"].allSatisfy { offsets[$0]?.1 == "float" || offsets[$0]?.1 == "float32" }
         let colorOffsets = ["red", "green", "blue"].compactMap { k in offsets[k].flatMap { $0.1.hasSuffix("char") || $0.1.hasSuffix("int8") ? $0.0 : nil } }
         let vertexCount = count("vertex"), faceCount = count("face")
+        let hasUVs = ["s", "t"].allSatisfy { offsets[$0]?.1 == "float" || offsets[$0]?.1 == "float32" }
         var mesh = ScanMesh()
         mesh.positions.reserveCapacity(vertexCount)
         mesh.normals.reserveCapacity(vertexCount)
@@ -56,6 +57,7 @@ public enum MeshImporter {
                 mesh.colors.append(colorOffsets.count == 3
                     ? SIMD3(raw[base + colorOffsets[0]], raw[base + colorOffsets[1]], raw[base + colorOffsets[2]])
                     : SIMD3(repeating: 200))
+                if hasUVs { mesh.uvs.append(SIMD2(f(base + offsets["s"]!.0), 1 - f(base + offsets["t"]!.0))) }
             }
             var o = body + vertexCount * stride
             for _ in 0..<faceCount {
@@ -67,6 +69,12 @@ public enum MeshImporter {
             }
         }
         if !hasNormals { mesh.recomputeNormals() }
+        #if canImport(ImageIO)
+        if hasUVs, let line = header.split(separator: "\n").first(where: { $0.hasPrefix("comment TextureFile ") }) {
+            let name = String(line.dropFirst("comment TextureFile ".count))
+            mesh.texture = RGBAImage.load(url.deletingLastPathComponent().appendingPathComponent(name), maxDimension: 16384)
+        }
+        #endif
         return mesh
     }
 }
