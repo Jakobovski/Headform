@@ -31,6 +31,9 @@ public enum PoseRefinement {
         public var bridgeMaxRMS: Float = 0.003
         public var bridgeMaxShift: Float = 0.015
         public var bridgeMaxAngle: Float = 0.1
+        /// A rejected frame whose fit is at least this good (and agrees with
+        /// the recorded motion) still anchors the next frame's starting pose.
+        public var trackInlierRatio: Float = 0.4
         /// World-space box (the head, in head-frame scans) that alignment
         /// uses. Outside it, the surface may not move rigidly with the
         /// subject: shoulders stay put while the head turns.
@@ -55,7 +58,13 @@ public enum PoseRefinement {
                               progress: (Double) -> Void = { _ in },
                               loadFrame: (Int) throws -> (DepthFrame, SIMD4<Float>)) rethrows -> Result {
         let n = initialPoses.count
+        var settings = settings
+        let env = ProcessInfo.processInfo.environment
+        if let v = env["SHAPELOOM_ALIGN_MIN_INLIER"].flatMap(Float.init) { settings.minInlierRatio = v }
+        if let v = env["SHAPELOOM_ALIGN_BRIDGE"].flatMap(Float.init) { settings.bridgeInlierRatio = v }
         var poses = initialPoses
+        var tracked = [Bool](repeating: false, count: n)
+        var shifts = [Float](repeating: 0, count: n), angles = [Float](repeating: 0, count: n)
         var accepted = [Bool](repeating: false, count: n)
         var scores = [Float](repeating: 0, count: n)
         var rmss = [Float](repeating: 0, count: n)
@@ -95,10 +104,22 @@ public enum PoseRefinement {
             let delta = prior.inverse * refined.pose
             let shift = length(SIMD3(delta.columns.3.x, delta.columns.3.y, delta.columns.3.z))
             let angle = acos(min(1, max(-1, (delta.columns.0.x + delta.columns.1.y + delta.columns.2.z - 1) / 2)))
+            shifts[i] = shift * 1000; angles[i] = angle * 180 / .pi
             let strong = refined.score >= settings.minInlierRatio && refined.rms <= settings.maxRMS
             let bridged = refined.score >= settings.bridgeInlierRatio && refined.rms <= settings.bridgeMaxRMS
                 && shift <= settings.bridgeMaxShift && angle <= settings.bridgeMaxAngle
-            guard strong || bridged else { return false }
+            guard strong || bridged else {
+                // Not fused, but a decent fit that agrees with the recorded
+                // motion still tells where the frame is: chain the next
+                // frame's prior from it, so a run of rejected frames (a
+                // gap, a face or hair that fits loosely) doesn't drift off.
+                if refined.score >= settings.trackInlierRatio && refined.rms <= settings.bridgeMaxRMS
+                    && shift <= settings.bridgeMaxShift && angle <= settings.bridgeMaxAngle {
+                    poses[i] = refined.pose
+                    tracked[i] = true
+                }
+                return false
+            }
             poses[i] = refined.pose
             accepted[i] = true
             model.add(frame, pose: refined.pose)
@@ -120,7 +141,7 @@ public enum PoseRefinement {
                attempt(i, frame, prior: prior, candidates: [initialPoses[i], lastGood], relocalize: true) {
                 lastGood = poses[i]
                 if i % 8 == 0 { keyPoses.append(poses[i]) }
-            } else {
+            } else if !tracked[i] {
                 poses[i] = prior
             }
             if debug { log(1, i, frame.points.count) }
@@ -148,8 +169,8 @@ public enum PoseRefinement {
         for i in 1..<n where !accepted[i] { poses[i] = predicted(i, from: i - 1) }
 
         func log(_ pass: Int, _ i: Int, _ count: Int) {
-            FileHandle.standardError.write(String(format: "align %4d pts %6d score %.2f rms %.1fmm %@ pass %d\n",
-                i, count, scores[i], rmss[i], accepted[i] ? "OK" : "--", pass).data(using: .utf8)!)
+            FileHandle.standardError.write(String(format: "align %4d pts %6d score %.2f rms %.1fmm %@ pass %d shift %.1fmm %.1fdeg\n",
+                i, count, scores[i], rmss[i], accepted[i] ? "OK" : "--", pass, shifts[i], angles[i]).data(using: .utf8)!)
         }
         return Result(poses: poses, accepted: accepted, score: scores, rmsMM: rmss)
     }
