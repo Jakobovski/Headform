@@ -60,9 +60,9 @@ including children, because it collects no information at all.
 
 If this policy changes, the new version will be published at this address with
 a new date. The source code is public, so you can check what the app does:
-https://github.com/Jakobovski/Shapeloom
+https://github.com/Jakobovski/Headform
 
 ## Contact
 
 Questions or concerns: email hello@minskylabs.com or open an issue at
-https://github.com/Jakobovski/Shapeloom/issues
+https://github.com/Jakobovski/Headform/issues

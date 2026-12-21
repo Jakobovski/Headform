@@ -196,7 +196,7 @@ struct CaptureView: View {
         case .face:
             return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then very slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Headform tells you out loud what to do next."
         case .fullHead:
-            return "Sit down and keep your head as still as you comfortably can. Look straight at the phone for a second, tap record, then very slowly move the phone around your head at about 30 cm (1 ft): to your left ear, behind your head, to your right ear, then above. Go around twice. Listen for the voice."
+            return "This works best with a helper. Sit down and keep your head still. Have someone else hold the phone with the screen facing you, about 30 cm (1 ft) away, starting in front of your face. They tap record, then walk very slowly all the way around you: past one ear, behind your head, past the other ear, then above. Twice around. If you are alone, you can move the phone around your own head, but it is harder to keep steady. Listen for the voice."
         }
     }
 

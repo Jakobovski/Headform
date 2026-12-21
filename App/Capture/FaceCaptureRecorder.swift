@@ -457,7 +457,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if d > far { return "Bring the phone a bit closer" }
         if !recording {
             return mode == .face ? "Nice, that's a good distance. Tap record when you're ready."
-                                 : "Nice. Tap record, then keep your head still and move the phone around it."
+                                 : "Nice. Tap record, then keep the head still and move the phone slowly around it. It is easiest if someone else holds the phone."
         }
         if turnSpeed > 70 { return "Slow down, move very slowly" }
         switch mode {
@@ -485,11 +485,11 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
                 return "That's one lap. Now go around once more, nice and slow."
             }
             switch region {
-            case "front": return "Start with the phone in front of your face"
-            case "left": return pass > 1 ? "Around to your left ear again" : "Keep your head still, and very slowly move the phone around to your left ear"
-            case "back": return pass > 1 ? "Behind your head again" : "Keep going, very slowly, around behind your head"
-            case "right": return pass > 1 ? "And over to your right ear" : "Now over to your right ear"
-            default: return pass > 1 ? "Above your head one more time" : "Hold the phone above your head, looking down"
+            case "front": return "Start with the phone in front of the face"
+            case "left": return pass > 1 ? "Around to the left ear again" : "Keep the head still, and very slowly move the phone around to the left ear"
+            case "back": return pass > 1 ? "Behind the head again" : "Keep going, very slowly, around behind the head"
+            case "right": return pass > 1 ? "And over to the right ear" : "Now over to the right ear"
+            default: return pass > 1 ? "Above the head one more time" : "Hold the phone above the head, looking down"
             }
         case .object:
             return objectGuidance(turnSpeed: turnSpeed, recording: recording, coverage: c)

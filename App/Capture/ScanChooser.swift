@@ -18,7 +18,7 @@ enum ScanChoice: String, Identifiable, CaseIterable {
     var detail: String {
         switch self {
         case .face: return "Hold the phone still and turn your head. The most detailed option."
-        case .fullHead: return "Keep your head still and move the phone all the way around it, including behind."
+        case .fullHead: return "Best with a helper: you sit still while someone else holds the phone, screen facing you, and walks slowly all the way around your head."
         }
     }
 

@@ -5,7 +5,7 @@
 <p align="center">
   <!-- TODO: replace with the real App Store link once the app is live -->
   <a href="https://apps.apple.com/app/id0000000000"><img alt="Download on the App Store (coming soon)" src="https://img.shields.io/badge/App_Store-coming_soon-0D96F6?logo=apple&logoColor=white"></a>
-  <a href="https://github.com/Jakobovski/Shapeloom/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jakobovski/Shapeloom/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Jakobovski/Headform/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jakobovski/Headform/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-5fe0cf"></a>
   <img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-c77dff">
 </p>
@@ -36,7 +36,7 @@ unless you share them.
 | What you're scanning | How you scan |
 |---|---|
 | Your face | Hold the phone still, turn your head |
-| Your whole head | Keep still, move the phone all the way around your head |
+| Your whole head | Sit still while a helper walks the phone all the way around your head |
 
 Both use the front camera, about 30 cm (12 in) away, at 15 depth frames a second.
 
