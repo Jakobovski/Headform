@@ -3,6 +3,8 @@ import os
 R=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'app-store', 'screenshots')
 W,H=1320,2868
 items=[('viewer','Scan yourself in 3D','Detailed, colored models\nyou can spin and zoom'),
+       ('side','See every side','Profile, ears and hair,\nnot only the front'),
+       ('side2','Your whole head','Move the phone all the way around\nto capture it all'),
        ('detail','Built on your iPhone','Tap once to build the 3D model.\nNo cloud, no waiting in line'),
        ('export','Print it. Share it.','STL, OBJ, USDZ, GLB and PLY\nin one tap'),
        ('library','Free and open source','No account, no cloud.\nYour scans stay on your phone')]
