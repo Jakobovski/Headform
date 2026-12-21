@@ -37,7 +37,7 @@ struct LibraryView: View {
             .overlay {
                 if recordings.isEmpty {
                     ContentUnavailableView("No recordings yet", systemImage: "cube.transparent",
-                                           description: Text("Scan a face, a whole head or an object, then reconstruct it here or on your Mac."))
+                                           description: Text("Scan your face or your whole head, then build the 3D model here."))
                 }
             }
             .navigationTitle("Shapeloom")
@@ -82,8 +82,6 @@ struct LibraryView: View {
                 switch choice {
                 case .face: CaptureView(mode: .face)
                 case .fullHead: CaptureView(mode: .fullHead)
-                case .smallObject: CaptureView(mode: .object)
-                case .largeObject: LiDARCaptureView()
                 }
             }
             .onAppear { reload() }

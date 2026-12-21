@@ -1,26 +1,24 @@
 import ARKit
 import SwiftUI
 
-/// What the user wants to scan; picks the camera and the guidance.
+/// What the user wants to scan; picks the guidance. Everything uses the
+/// front TrueDepth camera. The small-object recorder still exists
+/// (CaptureView(mode: .object)) but is not offered: the app is for faces.
 enum ScanChoice: String, Identifiable, CaseIterable {
-    case face, fullHead, smallObject, largeObject
+    case face, fullHead
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .face: return "My face"
         case .fullHead: return "My whole head"
-        case .smallObject: return "A small object, up close"
-        case .largeObject: return "A bigger object"
         }
     }
 
     var detail: String {
         switch self {
-        case .face: return "Uses the front camera. Hold the phone still and turn your head. The most detailed option."
-        case .fullHead: return "Uses the front camera. Keep your head still and move the phone all the way around it, including behind."
-        case .smallObject: return "Uses the front camera (the selfie side), 25 to 30 cm (10 to 12 in) away. For things up to about shoe size: toys, tools, glasses, a mug."
-        case .largeObject: return "Uses the rear camera (LiDAR), 30 cm to 1.5 m (1 to 5 ft) away. For bigger things: a chair, a backpack, a bike helmet."
+        case .face: return "Hold the phone still and turn your head. The most detailed option."
+        case .fullHead: return "Keep your head still and move the phone all the way around it, including behind."
         }
     }
 
@@ -28,16 +26,13 @@ enum ScanChoice: String, Identifiable, CaseIterable {
         switch self {
         case .face: return "face.smiling"
         case .fullHead: return "person.crop.circle"
-        case .smallObject: return "cube"
-        case .largeObject: return "chair.lounge"
         }
     }
 
     var isAvailable: Bool {
         switch self {
         case .face: return FaceCaptureRecorder.isSupported
-        case .fullHead, .smallObject: return FaceCaptureRecorder.supportsFullHead
-        case .largeObject: return ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
+        case .fullHead: return FaceCaptureRecorder.supportsFullHead
         }
     }
 }
@@ -67,7 +62,7 @@ struct ScanChooser: View {
                         }
                     }
                 } footer: {
-                    Text("Small objects are scanned with the front camera, up close, because it sees fine detail. Large objects need the rear camera, which reaches farther. If it fits in your hands, choose small.")
+                    Text("Both use the front camera, about 30 cm (12 in) from your face. Move very slowly.")
                 }
             }
             .navigationTitle("What are you scanning?")
