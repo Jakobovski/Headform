@@ -1,8 +1,8 @@
 # Headform privacy policy
 
-_Last updated: December 20, 2026_
+_Last updated: December 21, 2026_
 
-Headform is a free, open-source 3D scanner for iPhone. This policy explains
+Headform is a free, open-source 3D face scanner for iPhone. This policy explains
 what the app does with your data. The short version: **nothing leaves your
 iPhone unless you choose to share it.**
 
@@ -16,7 +16,7 @@ When you scan, Headform records, on your iPhone only:
 - **Phone motion** (camera position and orientation from ARKit) so the scans
   can be stitched together.
 - A few **app settings**, such as whether spoken guidance is on and the last
-  label you typed.
+  name you gave a scan.
 
 ## How it is used
 
