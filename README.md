@@ -23,8 +23,9 @@ your iPhone unless you choose to share them.
 
 <p align="center">
   <img src="docs/images/scan-sides.jpg" alt="Whole-head 3D scan seen from the right, front right, front left and left" width="100%">
+  <img src="docs/images/scan-sides-shaded.jpg" alt="The same four views without color, showing the shape of the 3D model" width="100%">
 </p>
-<p align="center"><em>One whole-head scan, seen from both sides.</em></p>
+<p align="center"><em>One whole-head scan from four angles, in color and as the bare 3D shape.</em></p>
 
 <p align="center">
   <img src="docs/images/app-viewer.jpg" alt="Spin and zoom the finished model" width="190">
