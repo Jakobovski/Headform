@@ -191,4 +191,5 @@ Ordered by expected quality gain. Each step gets measured on the dataset.
 
 ## License
 
-MIT
+MIT. Copyright (c) 2026 MinskyLabs LLC. Shapeloom is developed and published
+by [MinskyLabs LLC](https://minskylabs.com).
