@@ -68,13 +68,19 @@ public enum GlobalRefinement {
         if let v = ProcessInfo.processInfo.environment["SHAPELOOM_GLOBAL_MAXW"].flatMap(Float.init) { fusion.maxWeight = v }
         else { fusion.maxWeight = settings.maxWeight }
 
+        // Progress within a round: fusing is the quick part, aligning the slow one.
+        let total = Double(settings.rounds + 1), frameCount = Double(max(indices.count, 1))
+        progress(0)
         for round in 0...settings.rounds {
             let volume = try MetalTSDFVolume(dimension: dim, voxelSize: voxel, origin: origin,
                                              truncation: trunc, settings: fusion)
             for (k, i) in indices.enumerated() {
                 let (d, intr) = try loadFrame(i)
                 volume.integrate(d, cameraToWorld: poses[i], depthIntrinsics: intr)
-                if k % 32 == 31 { volume.waitUntilCompleted() }
+                if k % 32 == 31 {
+                    volume.waitUntilCompleted()
+                    progress((Double(round) + 0.25 * Double(k + 1) / frameCount) / total)
+                }
             }
             volume.waitUntilCompleted()
             // Frames are loaded serially (the loader may not be thread
@@ -102,6 +108,7 @@ public enum GlobalRefinement {
                         frameRes[i] = out[k].3 * 1000
                         sum += Double(out[k].3) * Double(out[k].2); count += out[k].2
                     }
+                    progress((Double(round) + 0.25 + 0.75 * Double(start + ids.count) / frameCount) / total)
                 }
             }
             if !last { anchor(&poses, to: initial, indices) }
