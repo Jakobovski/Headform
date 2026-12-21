@@ -40,6 +40,9 @@ public struct ReconstructionOptions: Sendable {
 
     /// Optional region of interest in recording coordinates; geometry
     /// outside is discarded before the fine pass.
+    /// Face and head scans: keep the shoulders and upper chest instead of
+    /// cropping to head and neck. The volume is larger, so voxels are coarser.
+    public var keepShoulders = false
     public var cropMin: SIMD3<Float>?
     public var cropMax: SIMD3<Float>?
     /// Lens distortion to use when the recording has none (borrowed from
@@ -156,7 +159,15 @@ public enum Reconstruction {
             ?? (manifest.frames.first?.depthIntrinsics != nil ? "face" : nil)
         if options.automaticPreset, let mode = captureMode {
             switch mode {
-            case "face", "head": options.applyFacePreset(fullHead: mode == "head")
+            case "face", "head":
+                options.applyFacePreset(fullHead: mode == "head")
+                if options.keepShoulders {
+                    // Head frame: +y up, +z out of the face. Alignment still
+                    // uses the head alone (refinement region is unchanged).
+                    options.cropMin = SIMD3(-0.28, -0.42, -0.20)
+                    options.cropMax = SIMD3(0.28, 0.17, 0.17)
+                    options.coarseExtent = 0.9   // the coarse pass must reach the shoulders
+                }
             case "object": options.applyCloseObjectPreset()
             default: break
             }

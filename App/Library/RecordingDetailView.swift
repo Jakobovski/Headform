@@ -35,7 +35,7 @@ final class ReconstructionJob: ObservableObject {
         }
     }
 
-    func run(_ recording: RecordingSummary) {
+    func run(_ recording: RecordingSummary, keepShoulders: Bool = false) {
         guard !isRunning else { return }
         stage = "Starting"
         startedAt = Date()
@@ -44,6 +44,7 @@ final class ReconstructionJob: ObservableObject {
         fraction = 0
         errorMessage = nil
         var options = ReconstructionOptions()
+        options.keepShoulders = keepShoulders
         // Full detail, same as the Mac: faces fuse at 0.8 mm (about 390 MB of GPU memory).
         options.colorImageMaxDimension = 1440
         Task.detached(priority: .userInitiated) { [weak self, options] in
@@ -146,11 +147,16 @@ struct RecordingDetailView: View {
     }
     @StateObject private var job = ReconstructionJob()
     @State private var fullScreen = false
+    @AppStorage("keepShoulders") private var keepShoulders = false
     @State private var name: String?
     @State private var renaming = false
     @State private var draftName = ""
 
     private var title: String { name ?? recording.label }
+    private var isFaceOrHead: Bool {
+        let mode = (recording.captureMode ?? "face").lowercased()
+        return mode == "face" || mode == "head"
+    }
 
     var body: some View {
         List {
@@ -196,10 +202,20 @@ struct RecordingDetailView: View {
                         }
                     }
                 } else {
-                    Button(job.mesh == nil ? "Build 3D model" : "Build again") { job.run(recording) }
+                    Button(job.mesh == nil ? "Build 3D model" : "Build again") { job.run(recording, keepShoulders: keepShoulders && isFaceOrHead) }
                     Text("Takes \(BuildTime.describe(BuildTime.estimate(for: recording))) on this phone.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if isFaceOrHead, !job.isRunning {
+                    Toggle(isOn: $keepShoulders) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keep shoulders")
+                            Text("Off: head and neck only, finest detail. On: includes shoulders and chest, slightly less fine. Works best with a whole head scan.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if let error = job.errorMessage {
                     Text(error).foregroundStyle(.red).font(.caption)

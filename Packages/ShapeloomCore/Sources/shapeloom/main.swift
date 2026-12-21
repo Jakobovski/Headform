@@ -67,6 +67,7 @@ while i < args.count {
     case "--keep-all": options.isolateObject = false
     case "--no-color": options.colorize = false
     case "--no-align": options.refinePoses = false
+    case "--keep-shoulders": options.keepShoulders = true
     case "--distortion-from":
         let path = (value() as NSString).expandingTildeInPath
         guard let m = try? CaptureManifest.load(from: URL(fileURLWithPath: path)), let d = m.lensDistortion else {
