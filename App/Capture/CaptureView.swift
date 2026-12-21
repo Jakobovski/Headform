@@ -97,26 +97,26 @@ struct CaptureView: View {
 
     private var coverageGuide: some View {
         let c = recorder.coverage
-        let goal = FaceCaptureRecorder.Coverage.goal
         return VStack(spacing: 6) {
             Text(recorder.guidance)
                 .font(.headline)
                 .multilineTextAlignment(.center)
             HStack(spacing: 14) {
                 if recorder.mode == .object {
-                    ForEach(0..<8, id: \.self) { i in
-                        Circle().fill(c.objectSectors.contains(i) ? Color.green : Color.secondary.opacity(0.3))
+                    ForEach(FaceCaptureRecorder.Coverage.objectRegions, id: \.self) { r in
+                        Circle().fill(Color.green.opacity(0.25 + 0.75 * Double(c.progress(r))))
+                            .overlay(Circle().stroke(.secondary.opacity(0.3)))
                             .frame(width: 14, height: 14)
                     }
-                    coverageItem("arrow.down.to.line", c.objectTop ? 1 : 0)
+                    coverageItem("arrow.down.to.line", c.progress("top", needed: 1))
                 } else if recorder.mode == .face {
-                    coverageItem("arrow.left", c.turnedLeft / goal)
-                    coverageItem("arrow.right", c.turnedRight / goal)
-                    coverageItem("arrow.up", c.tiltedUp / (goal * 0.6))
-                    coverageItem("arrow.down", c.tiltedDown / (goal * 0.6))
+                    coverageItem("arrow.left", c.progress("left"))
+                    coverageItem("arrow.right", c.progress("right"))
+                    coverageItem("arrow.up", c.progress("up"))
+                    coverageItem("arrow.down", c.progress("down"))
                 } else {
                     ForEach(FaceCaptureRecorder.Coverage.Side.allCases, id: \.self) { side in
-                        coverageItem(Self.symbol(for: side), c.sides.contains(side) ? 1 : 0)
+                        coverageItem(Self.symbol(for: side), c.progress(side.rawValue))
                     }
                 }
             }
@@ -158,10 +158,10 @@ struct CaptureView: View {
             Text(recorder.guidance)
                 .font(.headline)
             Text(recorder.mode == .object
-                 ? "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 20 to 40 cm (8 to 16 in) away. Tap record, then slowly circle all the way around it and finish by looking down from above. You won't see the screen, so listen for the voice."
+                 ? "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 20 to 40 cm (8 to 16 in) away. Tap record, then slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
                  : recorder.mode == .face
-                 ? "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next."
-                 : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm (1 ft): to your left ear, behind your head, to your right ear, then above. You won't see the screen, so listen for the voice.")
+                 ? "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Shapeloom tells you out loud what to do next."
+                 : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm (1 ft): to your left ear, behind your head, to your right ear, then above. Go around twice. You won't see the screen, so listen for the voice.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if voiceOn && !voice.hasHighQualityVoice {

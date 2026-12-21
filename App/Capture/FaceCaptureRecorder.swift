@@ -55,23 +55,43 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
-    /// How much of the head the camera has seen. Angles are in degrees.
-    /// In face mode, "turned left" means you turned your head to your left.
+    /// Which regions the camera has covered, and how many separate times.
+    /// Each region should be covered twice: a second pass averages out
+    /// depth noise and gives the colorizer more photos to choose from.
     struct Coverage: Equatable {
-        var turnedLeft: Float = 0, turnedRight: Float = 0, tiltedUp: Float = 0, tiltedDown: Float = 0
-        /// Full-head mode: which sides the phone has been to.
-        var sides: Set<Side> = []
+        static let passes = 2
         static let goal: Float = 35
 
         enum Side: String, CaseIterable { case front, left, back, right, top }
 
-        var faceComplete: Bool {
-            min(turnedLeft, turnedRight) >= Self.goal && min(tiltedUp, tiltedDown) >= Self.goal * 0.6
+        private(set) var visits: [String: Int] = [:]
+        private var last: String?
+
+        /// Counts a visit when the camera arrives in a region different from
+        /// the last one it was in (so A, B, A counts A twice).
+        mutating func enter(_ region: String?) {
+            guard let region, region != last else { return }
+            last = region
+            visits[region, default: 0] += 1
         }
-        var headComplete: Bool { sides.isSuperset(of: Side.allCases) }
-        /// Object mode: which of 8 compass directions around the object the phone has been in.
-        var objectSectors: Set<Int> = []
-        var objectTop = false
+
+        func count(_ region: String) -> Int { visits[region] ?? 0 }
+        func progress(_ region: String, needed: Int = passes) -> Float {
+            min(1, Float(count(region)) / Float(needed))
+        }
+
+        /// First region still short of `pass` visits, checking pass 1 for all
+        /// regions before pass 2.
+        func nextTarget(_ regions: [String], passes: Int = Coverage.passes) -> (region: String, pass: Int)? {
+            for pass in 1...passes {
+                if let r = regions.first(where: { count($0) < pass }) { return (r, pass) }
+            }
+            return nil
+        }
+
+        static let faceRegions = ["left", "right", "up", "down"]
+        static let headRegions = Side.allCases.map(\.rawValue)
+        static let objectRegions = (0..<8).map { "s\($0)" }
     }
 
     @Published var mode: ScanMode = .face {
@@ -227,10 +247,12 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             let dir = normalize(eye)
             var c = coverage
             if asin(max(-1, min(1, dir.y))) * 180 / .pi > 50 {
-                c.objectTop = true
+                c.enter("top")
             } else {
                 let yaw = atan2(dir.x, dir.z) * 180 / .pi + 180   // 0...360
-                c.objectSectors.insert(Int(yaw / 45) % 8)
+                // Ignore the 5 degrees at each sector edge so jitter doesn't count as a visit.
+                let inSector = yaw.truncatingRemainder(dividingBy: 45)
+                if inSector > 5 && inSector < 40 { c.enter("s\(Int(yaw / 45) % 8)") }
             }
             if c != coverage { coverage = c }
         }
@@ -244,9 +266,16 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if d > 0.45 { return "Bring the phone a bit closer to the object" }
         if !recording { return "Good distance. Tap record, then circle slowly around the object." }
         if turnSpeed > 50 { return "Slow down a little" }
-        if c.objectSectors.count < 8 { return c.objectSectors.count < 2 ? "Now walk the phone slowly around the object" : "Keep circling, \(8 - c.objectSectors.count) more sides to go" }
-        if !c.objectTop { return "Now raise the phone and look down at it from above" }
-        return "Got it all. Tap stop."
+        let firstLap = Coverage.objectRegions.filter { c.count($0) < 1 }.count
+        let secondLap = Coverage.objectRegions.filter { c.count($0) < 2 }.count
+        if firstLap > 0 {
+            return firstLap > 6 ? "Now move the phone slowly around the object" : "Keep circling slowly, \(firstLap) more sides to go"
+        }
+        if secondLap > 0 {
+            return secondLap == 8 ? "That's one lap. Go around once more, slowly." : "Keep going on the second lap, \(secondLap) more sides"
+        }
+        if c.count("top") < 1 { return "Now raise the phone and look down at it from above" }
+        return "Got it all, twice around. Tap stop."
     }
 
     /// Saves depth, pose and (for keyframes) a photo for one frame.
@@ -322,19 +351,32 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if turnSpeed > 70 { return "Slow down a little" }
         switch mode {
         case .face:
-            let goal = Coverage.goal
-            if c.turnedLeft < goal { return "Slowly turn your head to the left" }
-            if c.turnedRight < goal { return "Good. Now slowly to the right" }
-            if c.tiltedUp < goal * 0.6 { return "Now tilt your chin up" }
-            if c.tiltedDown < goal * 0.6 { return "And tilt your chin down" }
-            return "Perfect, that's everything. Tap stop."
+            guard let (region, pass) = c.nextTarget(Coverage.faceRegions) else {
+                return "Perfect, you've covered everything twice. Tap stop."
+            }
+            let again = pass > 1 ? " again" : ""
+            let lead = pass > 1 && c.count("left") == 1 && region == "left"
+                ? "Great, that's one round. Let's do it all once more, slowly. " : ""
+            switch region {
+            case "left": return lead + "Slowly turn your head to the left\(again)"
+            case "right": return "Now slowly to the right\(again)"
+            case "up": return "Now tilt your chin up\(again)"
+            default: return "And tilt your chin down\(again)"
+            }
         case .fullHead:
-            if !c.sides.contains(.front) { return "Start with the phone in front of your face" }
-            if !c.sides.contains(.left) { return "Keep your head still, and move the phone around to your left ear" }
-            if !c.sides.contains(.back) { return "Keep going, around behind your head" }
-            if !c.sides.contains(.right) { return "Now over to your right ear" }
-            if !c.sides.contains(.top) { return "Last one. Hold the phone above your head, looking down" }
-            return "That's the whole head. Bring the phone back to the front and tap stop."
+            guard let (region, pass) = c.nextTarget(Coverage.headRegions) else {
+                return "That's the whole head, twice. Bring the phone back to the front and tap stop."
+            }
+            if pass > 1 && region == "front" && c.count("front") == 1 {
+                return "That's one lap. Now go around once more, nice and slow."
+            }
+            switch region {
+            case "front": return "Start with the phone in front of your face"
+            case "left": return pass > 1 ? "Around to your left ear again" : "Keep your head still, and slowly move the phone around to your left ear"
+            case "back": return pass > 1 ? "Behind your head again" : "Keep going, slowly, around behind your head"
+            case "right": return pass > 1 ? "And over to your right ear" : "Now over to your right ear"
+            default: return pass > 1 ? "Above your head one more time" : "Hold the phone above your head, looking down"
+            }
         case .object:
             return objectGuidance(distance: d, turnSpeed: turnSpeed, recording: recording, coverage: c)
         }
@@ -367,17 +409,26 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         let yaw = atan2(dir.x, dir.z) * 180 / .pi      // > 0: camera on the person's left
         let pitch = asin(max(-1, min(1, dir.y))) * 180 / .pi
         var c = coverage
-        // Camera on your left side means you turned your head to the right.
-        c.turnedRight = max(c.turnedRight, yaw)
-        c.turnedLeft = max(c.turnedLeft, -yaw)
-        // Camera above your face means you tilted your chin down.
-        c.tiltedDown = max(c.tiltedDown, pitch)
-        c.tiltedUp = max(c.tiltedUp, -pitch)
-        if pitch > 55 { c.sides.insert(.top) }
-        else if abs(yaw) < 30 { c.sides.insert(.front) }
-        else if yaw > 60 && yaw < 120 { c.sides.insert(.left) }
-        else if yaw < -60 && yaw > -120 { c.sides.insert(.right) }
-        else if abs(yaw) > 150 { c.sides.insert(.back) }
+        let goal = Coverage.goal
+        let region: String?
+        if mode == .face {
+            // Camera on your left side means you turned your head to the right;
+            // camera above your face means you tilted your chin down.
+            if -yaw >= goal { region = "left" }
+            else if yaw >= goal { region = "right" }
+            else if -pitch >= goal * 0.6 { region = "up" }
+            else if pitch >= goal * 0.6 { region = "down" }
+            else if abs(yaw) < 10 && abs(pitch) < 8 { region = "center" }
+            else { region = nil }
+        } else {
+            if pitch > 55 { region = "top" }
+            else if abs(yaw) < 25 { region = "front" }
+            else if yaw > 65 && yaw < 115 { region = "left" }
+            else if yaw < -65 && yaw > -115 { region = "right" }
+            else if abs(yaw) > 155 { region = "back" }
+            else { region = nil }
+        }
+        c.enter(region)
         if c != coverage { coverage = c }
     }
 

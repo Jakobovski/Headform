@@ -10,7 +10,9 @@ final class VoiceGuide: ObservableObject {
     private var pending: String?
     private var timer: Timer?
     /// Minimum gap between phrases, so instructions don't pile up.
-    private let minimumGap: TimeInterval = 2.5
+    /// Measured from the start of the last phrase, so it covers speaking
+    /// time (about 2 s) plus a comfortable pause.
+    private let minimumGap: TimeInterval = 5.5
 
     /// The most natural English voice installed: Premium, then Enhanced, then
     /// the default. Premium voices are free downloads in Settings ›
