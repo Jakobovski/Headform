@@ -41,7 +41,7 @@ struct FeedbackView: View {
                     }
                     .disabled(trimmed.isEmpty)
                 } footer: {
-                    Text("This opens an email to \(Self.address) that you send yourself, so replies come back to your own address. Shapeloom doesn't collect anything.")
+                    Text("This opens an email to \(Self.address) that you send yourself, so replies come back to your own address. Headform doesn't collect anything.")
                 }
             }
             .navigationTitle("Send feedback")
@@ -93,13 +93,13 @@ struct FeedbackView: View {
         }
     }
 
-    private static let subject = "Shapeloom feedback"
+    private static let subject = "Headform feedback"
 
     private static var details: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "Shapeloom \(version) (\(build)) · \(FaceCaptureRecorder.deviceModel) · iOS \(UIDevice.current.systemVersion)"
+        return "Headform \(version) (\(build)) · \(FaceCaptureRecorder.deviceModel) · iOS \(UIDevice.current.systemVersion)"
     }
 }
 

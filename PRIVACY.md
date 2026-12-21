@@ -1,17 +1,16 @@
-# Shapeloom privacy policy
+# Headform privacy policy
 
 _Last updated: December 20, 2026_
 
-Shapeloom is a free, open-source 3D scanner for iPhone. This policy explains
+Headform is a free, open-source 3D scanner for iPhone. This policy explains
 what the app does with your data. The short version: **nothing leaves your
 iPhone unless you choose to share it.**
 
 ## What the app records
 
-When you scan, Shapeloom records, on your iPhone only:
+When you scan, Headform records, on your iPhone only:
 
-- **Depth data and photos** from the front TrueDepth camera or the rear LiDAR
-  camera, depending on the scan mode you pick.
+- **Depth data and photos** from the front TrueDepth camera.
 - **Face data** when you scan your face or head: depth maps of your face and
   ARKit face tracking information (the position and shape of the face mesh).
 - **Phone motion** (camera position and orientation from ARKit) so the scans
@@ -23,7 +22,7 @@ When you scan, Shapeloom records, on your iPhone only:
 
 All of this is used for one purpose: to build the 3D model you asked for and
 show it to you. Processing happens on your iPhone (or on your own Mac, if you
-copy recordings there yourself with the Shapeloom Mac tool).
+copy recordings there yourself with the Headform Mac tool).
 
 Face data is used only to reconstruct the 3D model of your face or head. It is
 **not** used for identification, authentication, advertising, marketing,
@@ -39,7 +38,7 @@ Finder, so you can copy or remove recordings yourself.
 
 ## Sharing
 
-Shapeloom has no servers, no account, no analytics, no ads and no tracking. It
+Headform has no servers, no account, no analytics, no ads and no tracking. It
 makes no network connections. A scan leaves your iPhone only when you share or
 export it yourself (for example with the Share button, AirDrop, Files or the
 Mac tool), and it then goes only where you send it.
@@ -54,7 +53,7 @@ receive is what you choose to email us.
 
 ## Children
 
-Shapeloom does not knowingly collect any personal information from anyone,
+Headform does not knowingly collect any personal information from anyone,
 including children, because it collects no information at all.
 
 ## Changes

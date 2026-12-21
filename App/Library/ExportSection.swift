@@ -23,7 +23,7 @@ struct ExportFormat: Identifiable {
         case "glb": return "For web viewers, Android, Windows 3D Viewer, Sketchfab and Blender."
         case "stl": return "For Cura, PrusaSlicer, Bambu Studio and other slicers. Units are millimeters, no color."
         case "obj": return "For Blender, Maya, ZBrush and MeshLab, with vertex colors."
-        case "ply": return "Everything we captured: geometry, normals and colors. For MeshLab, CloudCompare and the Shapeloom web viewer."
+        case "ply": return "Everything we captured: geometry, normals and colors. For MeshLab, CloudCompare and the Headform web viewer."
         default: return ""
         }
     }

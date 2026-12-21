@@ -40,7 +40,7 @@ struct LibraryView: View {
                                            description: Text("Scan your face or your whole head, then build the 3D model here."))
                 }
             }
-            .navigationTitle("Shapeloom")
+            .navigationTitle("Headform")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -63,7 +63,7 @@ struct LibraryView: View {
                             .padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent)
-                    Text("Recordings are in Files › On My iPhone › Shapeloom, and in Finder when the phone is plugged into a Mac.")
+                    Text("Recordings are in Files › On My iPhone › Headform, and in Finder when the phone is plugged into a Mac.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

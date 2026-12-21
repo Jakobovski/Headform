@@ -18,7 +18,7 @@ struct RootView: View {
             ContentUnavailableView(
                 "Face ID camera required",
                 systemImage: "faceid",
-                description: Text("Shapeloom scans with the front TrueDepth (Face ID) camera, which this device doesn't have.")
+                description: Text("Headform scans with the front TrueDepth (Face ID) camera, which this device doesn't have.")
             )
         }
     }

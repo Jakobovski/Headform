@@ -19,10 +19,10 @@ targets:
     info:
       path: Support/Info.plist
       properties:
-        CFBundleDisplayName: Shapeloom
+        CFBundleDisplayName: Headform
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "5"
-        NSCameraUsageDescription: Shapeloom uses the front TrueDepth camera to record depth and photos of your face, so it can build a 3D model. Everything stays on your iPhone.
+        NSCameraUsageDescription: Headform uses the front TrueDepth camera to record depth and photos of your face, so it can build a 3D model. Everything stays on your iPhone.
         ITSAppUsesNonExemptEncryption: false
         UIRequiredDeviceCapabilities: [arkit, metal, front-facing-camera]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

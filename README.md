@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Shapeloom: open-source 3D scanner for iPhone" width="100%">
+  <img src="docs/images/banner.png" alt="Headform: open-source 3D scanner for iPhone" width="100%">
 </p>
 
 <p align="center">
@@ -10,8 +10,8 @@
   <img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-c77dff">
 </p>
 
-**Shapeloom** turns your iPhone into a 3D scanner for faces, whole heads and
-objects. It records depth, motion and photos while you scan, then rebuilds a
+**Headform** turns your iPhone into a 3D scanner for faces and whole heads,
+using the front TrueDepth (Face ID) camera. It records depth, motion and photos while you scan, then rebuilds a
 detailed, colored 3D model on the phone or on a Mac. Quality comes first:
 processing can take a minute, and that's fine.
 
@@ -20,7 +20,7 @@ unless you share them.
 
 ## Features
 
-- **Four scan modes.** The app asks what you're scanning and picks the right camera.
+- **Two scan modes.** Your face, or your whole head.
 - **Talks you through it.** Spoken guidance (closer, farther, slower, where to
   go next, "scan each area twice"), because you can't see the screen while
   scanning yourself.
@@ -33,14 +33,12 @@ unless you share them.
 - **Mac tool included.** Pull recordings over USB and reconstruct, batch
   benchmark or run Apple's photogrammetry from the command line.
 
-| What you're scanning | Camera | How you scan |
-|---|---|---|
-| Your face | Front TrueDepth | Hold the phone still, turn your head |
-| Your whole head | Front TrueDepth + world tracking | Keep still, move the phone all the way around your head |
-| A small object, up close | Front TrueDepth + world tracking | Screen faces the object, 25 to 30 cm (10 to 12 in), circle it very slowly |
-| A bigger object | Rear LiDAR | Walk around it, 30 cm to 1.5 m (1 to 5 ft) |
+| What you're scanning | How you scan |
+|---|---|
+| Your face | Hold the phone still, turn your head |
+| Your whole head | Keep still, move the phone all the way around your head |
 
-Small things use the front camera, big things use the rear camera.
+Both use the front camera, about 30 cm (12 in) away, at 15 depth frames a second.
 
 ## Screenshots and examples
 
@@ -65,7 +63,7 @@ and drop a `model.ply` onto it.
 **App Store:** coming soon ([placeholder link](https://apps.apple.com/app/id0000000000)).
 
 **Build it yourself:** see [Build and run](#build-and-run). You need a Mac with
-Xcode and an iPhone with Face ID (an iPhone Pro for LiDAR mode).
+Xcode and an iPhone with Face ID.
 
 ## How it works
 
@@ -151,7 +149,7 @@ iterate on the algorithms on a Mac against the same recordings.
    ```sh
    scripts/pull-recordings.sh dataset
    ```
-   (Or Finder › iPhone › Files › Shapeloom, and drag `Recordings` out.)
+   (Or Finder › iPhone › Files › Headform, and drag `Recordings` out.)
 3. Reconstruct and score every recording:
    ```sh
    swift run -c release --package-path Packages/ShapeloomCore shapeloom bench dataset
@@ -191,5 +189,5 @@ Ordered by expected quality gain. Each step gets measured on the dataset.
 
 ## License
 
-MIT. Copyright (c) 2026 MinskyLabs LLC. Shapeloom is developed and published
+MIT. Copyright (c) 2026 MinskyLabs LLC. Headform is developed and published
 by [MinskyLabs LLC](https://minskylabs.com).
