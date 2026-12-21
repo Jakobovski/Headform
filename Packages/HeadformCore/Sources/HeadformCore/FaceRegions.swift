@@ -51,15 +51,72 @@ public struct EyeObservation: Sendable {
     public var yaw: Float
 }
 
+/// What the eye step did, for report.json: whether each eye was painted from
+/// one photo, and if not, why.
+public struct EyeReport: Codable, Sendable {
+    public var photosChecked: Int
+    public var photosWithEyes: Int
+    public var detectionFailures: Int
+    public var usedCPU: Bool
+    public var applied: Bool
+    public var referenceFrame: Int?
+    /// Why the eyes are blended from every photo instead (nil when applied).
+    public var reason: String?
+}
+
 public enum FaceRegions {
     #if canImport(Vision)
-    /// Finds the eyes in a photo. `scale` converts the image's pixels to the
-    /// recording's image size (recorded width / image width).
-    public static func observe(_ image: RGBAImage, frameIndex: Int, scale: Float) -> EyeObservation? {
-        guard let cg = image.cgImage else { return nil }
+    /// Finds the eyes in photos, and keeps count so a scan without eye
+    /// regions can say why.
+    ///
+    /// Vision can refuse to run on the Neural Engine or GPU ("Could not
+    /// create inference context", seen in the iOS Simulator). The request
+    /// then runs again on the CPU, and so do the photos after it.
+    public final class EyeDetector {
+        public private(set) var photosChecked = 0
+        public private(set) var photosWithEyes = 0
+        /// Photos where Vision failed on the CPU too, and the last error.
+        public private(set) var failures = 0
+        public private(set) var lastError: String?
+        public private(set) var usedCPU = false
+        private let perform: (CGImage, _ cpuOnly: Bool) throws -> [VNFaceObservation]
+
+        public convenience init() { self.init(perform: FaceRegions.landmarks) }
+
+        /// `perform` is replaceable for tests.
+        init(perform: @escaping (CGImage, Bool) throws -> [VNFaceObservation]) { self.perform = perform }
+
+        /// `scale` converts the image's pixels to the recording's image size
+        /// (recorded width / image width).
+        public func observe(_ image: RGBAImage, frameIndex: Int, scale: Float) -> EyeObservation? {
+            guard let cg = image.cgImage else { return nil }
+            photosChecked += 1
+            var faces: [VNFaceObservation]?
+            if !usedCPU {
+                do { faces = try perform(cg, false) } catch { usedCPU = true; lastError = error.localizedDescription }
+            }
+            if faces == nil {
+                do { faces = try perform(cg, true) } catch { failures += 1; lastError = error.localizedDescription }
+            }
+            guard let faces, let obs = FaceRegions.eyes(in: faces, image: image, frameIndex: frameIndex, scale: scale) else { return nil }
+            photosWithEyes += 1
+            return obs
+        }
+    }
+
+    static func landmarks(_ image: CGImage, cpuOnly: Bool) throws -> [VNFaceObservation] {
         let request = VNDetectFaceLandmarksRequest()
-        do { try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request]) } catch { return nil }
-        guard let face = (request.results ?? []).max(by: { $0.boundingBox.width < $1.boundingBox.width }),
+        if cpuOnly {
+            for (stage, devices) in try request.supportedComputeStageDevices {
+                for device in devices { if case .cpu = device { request.setComputeDevice(device, for: stage) } }
+            }
+        }
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        return request.results ?? []
+    }
+
+    static func eyes(in faces: [VNFaceObservation], image: RGBAImage, frameIndex: Int, scale: Float) -> EyeObservation? {
+        guard let face = faces.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
               let landmarks = face.landmarks,
               let left = landmarks.leftEye, let right = landmarks.rightEye else { return nil }
         let size = CGSize(width: image.width, height: image.height)
@@ -192,6 +249,23 @@ public enum FaceRegions {
         return regions
     }
 }
+
+#if canImport(Vision)
+extension EyeReport {
+    init(_ d: FaceRegions.EyeDetector, regions: [FaceRegion]) {
+        self.init(photosChecked: d.photosChecked, photosWithEyes: d.photosWithEyes, detectionFailures: d.failures,
+                  usedCPU: d.usedCPU, applied: !regions.isEmpty, referenceFrame: regions.first?.referenceFrame)
+        guard regions.isEmpty else { return }
+        if d.photosWithEyes == 0, d.failures > 0 {
+            reason = "face detection failed on \(d.failures) of \(d.photosChecked) photos (\(d.lastError ?? "unknown error"))"
+        } else if d.photosWithEyes == 0 {
+            reason = "no eyes found in \(d.photosChecked) photos"
+        } else {
+            reason = "eyes found in \(d.photosWithEyes) of \(d.photosChecked) photos, but too few face the camera or line up on the model"
+        }
+    }
+}
+#endif
 
 extension FaceRegion {
     /// Distance from the eye opening (the visible eyeball and lash line),
