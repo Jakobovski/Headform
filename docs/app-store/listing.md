@@ -74,9 +74,9 @@ Needs an iPhone with Face ID.
 
 | Field | URL |
 |---|---|
-| Support URL | https://github.com/Jakobovski/Shapeloom/issues |
-| Marketing URL | https://github.com/Jakobovski/Shapeloom |
-| Privacy Policy URL | https://github.com/Jakobovski/Shapeloom/blob/main/PRIVACY.md |
+| Support URL | https://github.com/Jakobovski/Headform/issues |
+| Marketing URL | https://github.com/Jakobovski/Headform |
+| Privacy Policy URL | https://github.com/Jakobovski/Headform/blob/main/PRIVACY.md |
 
 ## App Privacy (nutrition label)
 
@@ -104,7 +104,7 @@ Store Connect).
 **Notes for the reviewer:**
 
 > Headform is a free, open-source 3D face scanner (source:
-> https://github.com/Jakobovski/Shapeloom). No account or sign-in. It needs
+> https://github.com/Jakobovski/Headform). No account or sign-in. It needs
 > an iPhone with Face ID, because it uses the front TrueDepth camera.
 >
 > HOW TO TEST
@@ -130,7 +130,7 @@ Store Connect).
 >   sends from their own mail app.
 > - Stored: in the app's own Documents folder on the device, until the user
 >   deletes the scan or the app.
-> - Privacy policy: https://github.com/Jakobovski/Shapeloom/blob/main/PRIVACY.md
+> - Privacy policy: https://github.com/Jakobovski/Headform/blob/main/PRIVACY.md
 
 ## Screenshots
 
