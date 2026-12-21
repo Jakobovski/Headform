@@ -28,7 +28,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         var errorDescription: String? {
             switch self {
             case .noFace: return "No face found yet. Hold the phone at arm's length, facing you."
-            case .noObject: return "Can't see the object yet. Point the screen side of the phone at it, 25 to 40 cm (10 to 16 in) away, and wait a second for tracking."
+            case .noObject: return "Tracking isn't ready yet. Move the phone very slowly for a second, then try again."
             }
         }
     }
@@ -149,10 +149,12 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     func start(label: String, notes: String?, referenceMM: [Float]?) throws {
         guard let frame = session?.currentFrame else { throw RecorderError.noFace }
         if mode == .object {
-            guard case .normal = frame.camera.trackingState,
-                  let d = frame.capturedDepthData.flatMap({ Self.centerDepth($0) })
-                    ?? lastObjectDepth.flatMap({ frame.timestamp - $0.time < 2 ? $0.value : nil })
-            else { throw RecorderError.noObject }
+            guard case .normal = frame.camera.trackingState else { throw RecorderError.noObject }
+            // Use the measured distance when there is one, otherwise assume the
+            // recommended 27 cm. Reconstruction finds the object on its own.
+            let measured = frame.capturedDepthData.flatMap({ Self.centerDepth($0) })
+                ?? lastObjectDepth.flatMap({ frame.timestamp - $0.time < 2 ? $0.value : nil })
+            let d = measured.map { min(max($0, 0.15), 0.5) } ?? 0.27
             // The object's center sits a little behind the surface we aim at.
             let p = frame.camera.transform * SIMD4<Float>(0, 0, -(d + 0.03), 1)
             objectCenter = SIMD3(p.x, p.y, p.z)
@@ -318,27 +320,22 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             }
             if c != coverage { coverage = c }
         }
-        setGuidance(Self.objectGuidance(distance: d, turnSpeed: turnSpeed, recording: isRecording, coverage: coverage,
-                                        lastSeen: lastValidObjectDepth))
+        setGuidance(Self.objectGuidance(turnSpeed: turnSpeed, recording: isRecording, coverage: coverage))
         if isRecording { record(frame, cameraToHead: cameraToObject, eye: eye) }
     }
 
-    static func objectGuidance(distance d: Float?, turnSpeed: Float, recording: Bool, coverage c: Coverage,
-                               lastSeen: Float? = nil) -> String {
-        guard let d else {
-            // TrueDepth returns nothing when it's too close, which looks the
-            // same as "no object". If the last reading was near, say so.
-            if let lastSeen, lastSeen < 0.25 { return "Too close. Move the phone back" }
-            return "Point the screen side of the phone at the object"
+    /// Object mode guidance. No distance or "object found" prompts: the
+    /// center depth reading can't tell the object from the table it sits on,
+    /// so those prompts were often wrong. Just pace and coverage.
+    static func objectGuidance(turnSpeed: Float, recording: Bool, coverage c: Coverage) -> String {
+        if !recording {
+            return "Hold the phone 25 to 30 cm (10 to 12 in) from the object and make sure it's on the screen. Then tap record."
         }
-        if d < 0.22 { return "Too close. Move the phone back a little" }
-        if d > 0.45 { return "Bring the phone a bit closer to the object" }
-        if !recording { return "Good distance. Make sure the whole object is visible on the screen, then tap record." }
         if turnSpeed > 50 { return "Slow down, move very slowly" }
         let firstLap = Coverage.objectRegions.filter { c.count($0) < 1 }.count
         let secondLap = Coverage.objectRegions.filter { c.count($0) < 2 }.count
         if firstLap > 0 {
-            return firstLap > 6 ? "Now move the phone very slowly around the object" : "Keep circling very slowly, \(firstLap) more sides to go"
+            return firstLap > 6 ? "Move very slowly around the object, and keep it on the screen" : "Keep circling very slowly, \(firstLap) more sides to go"
         }
         if secondLap > 0 {
             return secondLap == 8 ? "That's one lap. Go around once more, very slowly." : "Keep going on the second lap, \(secondLap) more sides"
@@ -452,7 +449,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             default: return pass > 1 ? "Above your head one more time" : "Hold the phone above your head, looking down"
             }
         case .object:
-            return objectGuidance(distance: d, turnSpeed: turnSpeed, recording: recording, coverage: c)
+            return objectGuidance(turnSpeed: turnSpeed, recording: recording, coverage: c)
         }
     }
 

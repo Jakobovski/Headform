@@ -37,7 +37,7 @@ unless you share them.
 |---|---|---|
 | Your face | Front TrueDepth | Hold the phone still, turn your head |
 | Your whole head | Front TrueDepth + world tracking | Keep still, move the phone all the way around your head |
-| A small object, up close | Front TrueDepth + world tracking | Screen faces the object, 25 to 40 cm (10 to 16 in), circle it |
+| A small object, up close | Front TrueDepth + world tracking | Screen faces the object, 25 to 30 cm (10 to 12 in), circle it very slowly |
 | A bigger object | Rear LiDAR | Walk around it, 30 cm to 1.5 m (1 to 5 ft) |
 
 Small things use the front camera, big things use the rear camera.

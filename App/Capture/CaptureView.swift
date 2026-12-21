@@ -92,7 +92,8 @@ struct CaptureView: View {
     }
 
     private var statusText: String {
-        guard recorder.faceVisible, let d = recorder.distance else { return recorder.mode == .object ? "No object" : "No face" }
+        if recorder.mode == .object { return "10–12 in · 25–30 cm" }
+        guard recorder.faceVisible, let d = recorder.distance else { return "No face" }
         return Distance.label(d)
     }
 
@@ -191,7 +192,7 @@ struct CaptureView: View {
     private var helpText: String {
         switch recorder.mode {
         case .object:
-            return "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 25 to 40 cm (10 to 16 in) away. Before you start, check that the whole object is visible on the screen. Tap record, then very slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
+            return "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 25 to 30 cm (10 to 12 in) away. Before you start, check that the whole object is visible on the screen, and keep it on the screen the whole time. Tap record, then very slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
         case .face:
             return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then very slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Shapeloom tells you out loud what to do next."
         case .fullHead:
@@ -223,7 +224,7 @@ struct CaptureView: View {
             }
             // Object mode: always tappable; start() explains if nothing is in range.
             .disabled(saving || (!recorder.isRecording && recorder.mode != .object && !recorder.faceVisible))
-            .opacity(!recorder.isRecording && !recorder.faceVisible ? 0.6 : 1)
+            .opacity(!recorder.isRecording && recorder.mode != .object && !recorder.faceVisible ? 0.6 : 1)
 
             Group {
                 if saving { ProgressView().tint(.white) } else { Color.clear }
