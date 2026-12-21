@@ -73,6 +73,12 @@ public final class MetalTSDFVolume: @unchecked Sendable {
     /// `waitUntilCompleted()` before reading the volume.
     public func integrate(_ frame: DepthFrame, cameraToWorld: simd_float4x4, depthIntrinsics k: SIMD4<Float>,
                           frameWeight: Float = 1) {
+        // Metal hands out autoreleased objects that keep the frame's buffers
+        // alive; on a background thread nothing else would free them.
+        autoreleasepool { encode(frame, cameraToWorld: cameraToWorld, depthIntrinsics: k, frameWeight: frameWeight) }
+    }
+
+    private func encode(_ frame: DepthFrame, cameraToWorld: simd_float4x4, depthIntrinsics k: SIMD4<Float>, frameWeight: Float) {
         guard let cmd = queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder(),
               let depthBuf = frame.depth.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }),
               let confBuf = frame.confidence.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) })
@@ -101,9 +107,11 @@ public final class MetalTSDFVolume: @unchecked Sendable {
     }
 
     public func waitUntilCompleted() {
-        let cmd = queue.makeCommandBuffer()
-        cmd?.commit()
-        cmd?.waitUntilCompleted()
+        autoreleasepool {
+            let cmd = queue.makeCommandBuffer()
+            cmd?.commit()
+            cmd?.waitUntilCompleted()
+        }
     }
 
     /// Read access to the fused volume (call after `waitUntilCompleted()`).

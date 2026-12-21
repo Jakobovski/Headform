@@ -184,6 +184,8 @@ public struct ReconstructionReport: Codable, Sendable {
     public var faceRegions: [FaceRegion]? = nil
     /// What the eye step found and did (nil when it was off or not run).
     public var eyes: EyeReport? = nil
+    /// Most memory the app has used since it started, up to the end of this build (MB).
+    public var peakMemoryMB: Double? = nil
 }
 
 public enum Reconstruction {
@@ -194,8 +196,13 @@ public enum Reconstruction {
         var timings: [String: Double] = [:]
         func timed<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
             let start = Date()
-            defer { timings[name] = Date().timeIntervalSince(start) }
-            return try body()
+            defer {
+                timings[name] = Date().timeIntervalSince(start)
+                if ProcessInfo.processInfo.environment["HEADFORM_DEBUG_MEMORY"] != nil {
+                    FileHandle.standardError.write(Data(String(format: "memory after %@: %.0f MB, peak so far %.0f\n", name, MemoryUse.currentMB, MemoryUse.peakMB).utf8))
+                }
+            }
+            return try autoreleasepool { try body() }
         }
 
         var manifest = try CaptureManifest.load(from: folder)
@@ -564,9 +571,10 @@ public enum Reconstruction {
             }
             let atlas = timed("unwrap") { TextureAtlas.unwrap(mesh, size: size) }
             var textured = atlas.mesh
-            let texels = timed("rasterize") { TextureAtlas.rasterize(textured, size: size) }
+            var texels = timed("rasterize") { TextureAtlas.rasterize(textured, size: size) }
             let baker = try TextureBaker(texels: texels, settings: options.texture)
             baker.regions = regions
+            texels.position = []; texels.normal = []   // the baker has its own copy
             let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
             let equalize = ProcessInfo.processInfo.environment["HEADFORM_EXPOSURE"] != "0"
             func view(_ kf: CaptureFrame, pass: Int, image: RGBAImage?) throws {
@@ -609,7 +617,7 @@ public enum Reconstruction {
             timed("compose") {
                 var image = RGBAImage(width: size, height: size, pixels: [UInt8](repeating: 0, count: size * size * 4))
                 var filled = [Bool](repeating: false, count: size * size)
-                for (i, c) in baker.colors().enumerated() {
+                baker.forEachColor { i, c in
                     let rgb = c.map { simd_clamp($0, SIMD3(repeating: 0), SIMD3(repeating: 255)) } ?? SIMD3<Float>(texels.color[i])
                     let t = Int(texels.index[i])
                     image.pixels[4 * t] = UInt8(rgb.x.rounded()); image.pixels[4 * t + 1] = UInt8(rgb.y.rounded())
@@ -645,7 +653,7 @@ public enum Reconstruction {
             holes: holeReport,
             textureSize: textureInfo?.size, textureCharts: textureInfo?.charts, texelSizeMM: textureInfo?.texelMM,
             faceRegions: regions.isEmpty ? nil : regions,
-            eyes: eyeReport)
+            eyes: eyeReport, peakMemoryMB: MemoryUse.peakMB)
         if let path = env["HEADFORM_DUMP_POSES"] {
             var out: [String: [Float]] = [:]
             for (i, f) in frames.enumerated() where use[i] { out[String(f.index)] = poses[i].flatColumns }

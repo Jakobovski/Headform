@@ -37,6 +37,10 @@ public struct RGBAImage: Sendable {
     /// longer side is at most `maxDimension`. Orientation tags are ignored:
     /// pixels stay in the sensor's native layout, matching the intrinsics.
     public static func load(_ url: URL, maxDimension: Int) -> RGBAImage? {
+        autoreleasepool { decode(url, maxDimension: maxDimension) }
+    }
+
+    private static func decode(_ url: URL, maxDimension: Int) -> RGBAImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

@@ -83,22 +83,19 @@ public final class TextureBaker {
             let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
             pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "bakeView")!)
         } catch { throw BakeError.shaderFailed("\(error)") }
+        func buffer(_ bytes: Int) -> MTLBuffer? { device.makeBuffer(length: max(bytes, 16), options: .storageModeShared) }
         func packed(_ a: [SIMD3<Float>]) -> MTLBuffer? {
-            var flat = [Float](); flat.reserveCapacity(a.count * 3)
-            for v in a { flat.append(v.x); flat.append(v.y); flat.append(v.z) }
-            return flat.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: max($0.count, 16), options: .storageModeShared) }
+            guard let b = buffer(a.count * 12) else { return nil }
+            let out = b.contents().bindMemory(to: Float.self, capacity: max(a.count * 3, 1))
+            for (i, v) in a.enumerated() { out[3 * i] = v.x; out[3 * i + 1] = v.y; out[3 * i + 2] = v.z }
+            return b
         }
-        guard let p = packed(texels.position), let n = packed(texels.normal),
-              let a = device.makeBuffer(length: max(count, 1) * 16, options: .storageModeShared),
-              let m = device.makeBuffer(length: max(count, 1) * 4, options: .storageModeShared)
+        guard let p = packed(texels.position), let n = packed(texels.normal), let a = buffer(count * 16),
+              let m = buffer(count * 4), let r = buffer(count * 4), let ra = buffer(count * 8)
         else { throw BakeError.outOfMemory }
-        memset(a.contents(), 0, a.length); memset(m.contents(), 0, m.length)
-        var ref = [Float](); ref.reserveCapacity(count * 4)
-        for c in texels.color { ref += [Float(c.x) / 255, Float(c.y) / 255, Float(c.z) / 255, 0] }
-        guard let r = ref.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: max($0.count, 16), options: .storageModeShared) })
-        else { throw BakeError.outOfMemory }
-        guard let ra = device.makeBuffer(length: max(count, 1) * 16, options: .storageModeShared) else { throw BakeError.outOfMemory }
-        memset(ra.contents(), 0, ra.length)
+        memset(a.contents(), 0, a.length); memset(m.contents(), 0, m.length); memset(ra.contents(), 0, ra.length)
+        let ref = r.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: max(count, 1))
+        for (i, c) in texels.color.enumerated() { ref[i] = SIMD4(c, 0) }
         positions = p; normals = n; accum = a; maxWeight = m; reference = r; regionAccum = ra
     }
 
@@ -107,6 +104,15 @@ public final class TextureBaker {
                     depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
                     distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one, gainMap: GainMap? = nil,
                     frameIndex: Int? = nil) {
+        autoreleasepool {
+            encode(pass: pass, image: image, imageIntrinsics: k, imageSize: imageSize, depth: depth, depthIntrinsics: dk,
+                   cameraToWorld: cameraToWorld, distortion: distortion, quality: quality, gain: gain, gainMap: gainMap, frameIndex: frameIndex)
+        }
+    }
+
+    private func encode(pass: Int, image: RGBAImage?, imageIntrinsics k: SIMD4<Float>, imageSize: SIMD2<Int>,
+                        depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
+                        distortion: LensDistortion?, quality: Float, gain: SIMD3<Float>, gainMap: GainMap?, frameIndex: Int?) {
         let w = imageSize.x, h = imageSize.y
         var u = Uniforms(worldToCamera: cameraToWorld.inverse, k: k, dk: dk,
                          eye: SIMD4(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z, 1),
@@ -184,23 +190,28 @@ public final class TextureBaker {
 
     /// Blended color per texel (0...255), or nil where no photo saw it.
     public func colors() -> [SIMD3<Float>?] {
+        var out = [SIMD3<Float>?](repeating: nil, count: count)
+        forEachColor { out[$0] = $1 }
+        return out
+    }
+
+    /// Calls `body` with every texel's color (0...255; nil where no photo saw
+    /// it), without holding a second copy of them all.
+    public func forEachColor(_ body: (Int, SIMD3<Float>?) -> Void) {
         waitUntilCompleted()
         let a = accum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
-        let ref = regionAccum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
+        let ref = regionAccum.contents().bindMemory(to: SIMD4<Float16>.self, capacity: count)
         let pos = positions.contents().bindMemory(to: Float.self, capacity: 3 * count)
-        let blend: [SIMD3<Float>?] = (0..<count).map { i in
-            let v = a[i]
-            return v.w > 0 ? SIMD3(v.x, v.y, v.z) / v.w * 255 : nil
-        }
-        guard !regions.isEmpty else { return blend }
+        func blend(_ i: Int) -> SIMD3<Float>? { a[i].w > 0 ? SIMD3(a[i].x, a[i].y, a[i].z) / a[i].w * 255 : nil }
         // In a face region, crossfade from the (color-matched) reference photo to the blend.
-        var photo = [SIMD3<Float>?](repeating: nil, count: count)
-        var positions = [SIMD3<Float>](repeating: .zero, count: count)
+        let inside = regions.isEmpty ? [] : (0..<count).filter { ref[$0].w > 0 }
+        let mixed = FaceRegions.composite(regions, positions: inside.map { SIMD3(pos[3 * $0], pos[3 * $0 + 1], pos[3 * $0 + 2]) },
+                                          photo: inside.map { SIMD3(Float(ref[$0].x), Float(ref[$0].y), Float(ref[$0].z)) * 255 },
+                                          blend: inside.map(blend))
+        var k = 0
         for i in 0..<count {
-            positions[i] = SIMD3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2])
-            if ref[i].w > 0 { photo[i] = SIMD3(ref[i].x, ref[i].y, ref[i].z) * 255 }
+            if k < inside.count, inside[k] == i { body(i, mixed[k]); k += 1 } else { body(i, blend(i)) }
         }
-        return FaceRegions.composite(regions, positions: positions, photo: photo, blend: blend)
     }
 
     /// Per-channel gains over the image, on a coarse grid.
@@ -349,8 +360,8 @@ public final class TextureBaker {
                          device const float* depth [[buffer(4)]],
                          device const float* lut [[buffer(5)]],
                          constant Uniforms& u [[buffer(6)]],
-                         device const float4* reference [[buffer(7)]],
-                         device float4* regionAccum [[buffer(8)]],
+                         device const uchar4* reference [[buffer(7)]],
+                         device half4* regionAccum [[buffer(8)]],
                          texture2d<float> image [[texture(0)]],
                          texture2d<float> gainMap [[texture(1)]],
                          uint id [[thread_position_in_grid]]) {
@@ -418,7 +429,7 @@ public final class TextureBaker {
             return;
         }
         constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_edge);
-        if (isReference) regionAccum[id] = float4(image.sample(s, q).rgb * u.gain.rgb, 1);
+        if (isReference) regionAccum[id] = half4(float4(image.sample(s, q).rgb * u.gain.rgb, 1));
         if (noDepth) return;
         float best = maxWeight[id];
         if (best <= 0) return;
@@ -433,7 +444,7 @@ public final class TextureBaker {
         }
         float3 color = image.sample(s, q).rgb * gain;
         if (u.sigma > 0) {
-            float3 d = color - reference[id].rgb;
+            float3 d = color - float3(reference[id].rgb) / 255;
             // Where the surface ends within a few pixels, the photo mixes in
             // the background (a window through the edge of the hair): a color
             // unlike the vertex color there is not the head's.

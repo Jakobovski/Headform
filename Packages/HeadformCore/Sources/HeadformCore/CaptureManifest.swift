@@ -61,6 +61,10 @@ public struct CaptureManifest: Codable, Sendable {
 
     /// Reads a frame's depth and confidence maps.
     public func loadDepth(_ frame: CaptureFrame, in folder: URL) throws -> DepthFrame {
+        try autoreleasepool { try readDepth(frame, in: folder) }
+    }
+
+    private func readDepth(_ frame: CaptureFrame, in folder: URL) throws -> DepthFrame {
         let depthData = try Data(contentsOf: folder.appendingPathComponent(frame.depthFile))
         let confData = try? Data(contentsOf: folder.appendingPathComponent(frame.confidenceFile))
         let count = depthWidth * depthHeight
