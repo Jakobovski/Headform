@@ -332,6 +332,20 @@ public final class TextureBaker {
         float3 color = image.sample(s, q).rgb * u.gain.rgb;
         if (u.sigma > 0) {
             float3 d = color - reference[id].rgb;
+            // Where the surface ends within a few pixels, the photo mixes in
+            // the background (a window through the edge of the hair): a color
+            // unlike the vertex color there is not the head's.
+            if (dot(d, d) > 0.09) {
+                int off = 0;
+                int2 c = int2(du, dv);
+                for (int dy = -6; dy <= 6; dy += 3) for (int dx = -6; dx <= 6; dx += 3) {
+                    int2 t = c + int2(dx, dy);
+                    if (any(t < 0) || t.x >= int(u.depthSize.x) || t.y >= int(u.depthSize.y)) continue;
+                    float m = depth[uint(t.y) * u.depthSize.x + uint(t.x)];
+                    if (!(m > 0) || m > z + 0.05) off++;
+                }
+                if (off >= 6) return;
+            }
             wt *= max(exp(-dot(d, d) / (2 * u.sigma * u.sigma * 3)), 0.02);
         }
         accum[id] += float4(color * wt, wt);

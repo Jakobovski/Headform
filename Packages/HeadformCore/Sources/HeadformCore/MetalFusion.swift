@@ -113,6 +113,45 @@ public final class MetalTSDFVolume: @unchecked Sendable {
                                  voxels: UnsafePointer(voxels), colors: nil))
     }
 
+    /// Fills in where this volume saw little, from a coarser one fused with
+    /// a looser edge filter: wispy hair and the rims of the scan, where
+    /// single frames only catch scattered points. Each voxel is averaged with
+    /// the coarse signed distance as if that were `strength` of fused weight,
+    /// so well observed surface (tens of times that) keeps its detail.
+    /// Call after `waitUntilCompleted()` on both.
+    public func fillIn(from coarse: MetalTSDFVolume, strength: Float, minCoarseWeight: Float) {
+        let n = dimension
+        let out = voxelBuffer.contents().bindMemory(to: Float16.self, capacity: n * n * n * 2)
+        let cn = coarse.dimension
+        let c = UnsafePointer(coarse.voxelBuffer.contents().bindMemory(to: Float16.self, capacity: cn * cn * cn * 2))
+        let toCoarse = voxelSize / coarse.voxelSize
+        let offset = (origin - coarse.origin) / coarse.voxelSize - 0.5
+        let scale = coarse.truncation / truncation
+        nonisolated(unsafe) let (output, input) = (out, c)
+        DispatchQueue.concurrentPerform(iterations: n) { z in
+            for y in 0..<n { for x in 0..<n {
+                let i = ((z * n + y) * n + x) * 2
+                let w = Float(output[i + 1])
+                guard w < 20 * strength else { continue }
+                let g = (SIMD3(Float(x), Float(y), Float(z)) + 0.5) * toCoarse + offset
+                let b = g.rounded(.down), f = g - b
+                guard b.min() >= 0, b.max() < Float(cn - 1) else { continue }
+                let bx = Int(b.x), by = Int(b.y), bz = Int(b.z)
+                var s: Float = 0, known = true
+                for k in 0..<8 {
+                    let dx = k & 1, dy = k >> 1 & 1, dz = k >> 2
+                    let j = (((bz + dz) * cn + by + dy) * cn + bx + dx) * 2
+                    guard Float(input[j + 1]) >= minCoarseWeight else { known = false; break }
+                    s += Float(input[j]) * (dx == 1 ? f.x : 1 - f.x) * (dy == 1 ? f.y : 1 - f.y) * (dz == 1 ? f.z : 1 - f.z)
+                }
+                guard known else { continue }
+                let sdf = simd_clamp(s * scale, -1, 1)
+                output[i] = Float16((Float(output[i]) * w + sdf * strength) / (w + strength))
+                output[i + 1] = Float16(w + strength)
+            } }
+        }
+    }
+
     // Must match `FusionUniforms` in the shader byte for byte (144 bytes).
     struct FusionUniforms {
         var worldToCamera: simd_float4x4
