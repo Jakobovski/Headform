@@ -7,10 +7,16 @@ public enum BuildEstimate {
     /// Seconds for a build on the phone, before any correction learned
     /// from this phone's own builds.
     public static func seconds(frameCount: Int, photoCount: Int? = nil, detailed: Bool, wholeHead: Bool = false) -> Double {
+        if wholeHead {
+            // Measured: 2,913 frames and 490 photos (1,284 looked at, with
+            // shoulders) in 114 s. Long scans are thinned out before alignment.
+            let photos = photoCount ?? frameCount / 6
+            let used = Double(HeadFrames.count(frames: frameCount, photos: photos))
+            return 5 + 0.063 * used + (detailed ? 5 + 0.047 * Double(photos) : 0.026 * Double(photos))
+        }
         // Alignment and both fusion passes walk every depth frame
         // (about 55 ms a frame); meshing, hole filling and export are fixed.
         var s = 8 + 0.055 * Double(frameCount)
-        if wholeHead { s *= 1.15 }
         if detailed {
             // Simplify, unwrap, then two passes over the photos on the GPU.
             let photos = Double(photoCount ?? frameCount / 6)
@@ -30,6 +36,20 @@ public enum BuildEstimate {
         if seconds < 105 { return "about 1½ minutes" }
         let minutes = Int((seconds / 60).rounded())
         return minutes == 2 && seconds < 135 ? "about 2 minutes" : "about \(minutes) minutes"
+    }
+}
+
+/// Which frames of a whole-head scan are used: a recording has thousands, a
+/// few millimeters apart, and more of them cost time, not detail.
+public enum HeadFrames {
+    /// About this many, evenly spread in time, plus every frame with a photo.
+    public static let target = 1100
+
+    static func step(frames: Int, target: Int = HeadFrames.target) -> Int { max(1, (frames + max(target, 1) - 1) / max(target, 1)) }
+
+    static func count(frames: Int, photos: Int) -> Int {
+        let step = step(frames: frames)
+        return frames / step + photos * (step - 1) / step
     }
 }
 
@@ -53,12 +73,19 @@ public struct BuildProgress: Sendable {
         ("Saving", 4, false),
     ]
 
+    /// The same for a whole-head scan (2,913 frames, 490 photos, with shoulders).
+    static let headSeconds: [String: Double] = [
+        "Aligning frames": 23, "Refining alignment": 43.5, "Locating head": 3, "Fusing depth": 11.5, "Building mesh": 1,
+        "Filling holes": 3, "Coloring": 12.5, "Simplifying": 5, "Texture: choosing views": 2, "Texture: painting": 8.5, "Saving": 1.5,
+    ]
+
     private var skipped = Set<Int>()
     private var current = -1
     private let detailed: Bool
     public private(set) var fraction: Double = 0
 
-    public init(detailed: Bool) { self.detailed = detailed }
+    private let wholeHead: Bool
+    public init(detailed: Bool, wholeHead: Bool = false) { self.detailed = detailed; self.wholeHead = wholeHead }
 
     /// Feeds one progress report; returns the overall fraction, which never
     /// goes back (alignment runs its last round twice when it recovers frames).
@@ -72,7 +99,8 @@ public struct BuildProgress: Sendable {
             current = k
         }
         let weights = Self.stages.enumerated().map { j, s -> Double in
-            skipped.contains(j) || (s.detailedOnly && !detailed) ? 0 : s.seconds
+            skipped.contains(j) || (s.detailedOnly && !detailed) ? 0
+                : wholeHead ? Self.headSeconds[s.name] ?? 0 : s.seconds
         }
         let total = weights.reduce(0, +)
         let done = weights[..<k].reduce(0, +) + weights[k] * min(max(f, 0), 1)

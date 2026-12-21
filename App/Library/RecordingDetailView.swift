@@ -58,7 +58,7 @@ final class ReconstructionJob: ObservableObject {
         Task.detached(priority: .userInitiated) { [weak self, options] in
             var lastPercent = -1
             // One fraction for the whole build, moving at an even pace.
-            var overall = BuildProgress(detailed: true)
+            var overall = BuildProgress(detailed: true, wholeHead: BuildTime.isHead(recording))
             let progress: Reconstruction.Progress = { stage, fraction in
                 let total = overall.update(stage: stage, fraction: fraction)
                 let percent = Int(total * 100)
@@ -97,11 +97,14 @@ final class ReconstructionJob: ObservableObject {
 /// Build-time estimates from stage timings measured on the phone
 /// (BuildEstimate), scaled by how this phone's own builds compared.
 enum BuildTime {
-    private static func isHead(_ recording: RecordingSummary) -> Bool {
+    static func isHead(_ recording: RecordingSummary) -> Bool {
         (recording.captureMode ?? "").lowercased().contains("head")
     }
 
-    private static let key = "buildTimeCorrection.detailed"
+    /// Learned apart: a whole head spends its time differently from a face.
+    private static func key(_ recording: RecordingSummary) -> String {
+        isHead(recording) ? "buildTimeCorrection.head2" : "buildTimeCorrection.detailed"
+    }
 
     private static func model(_ recording: RecordingSummary) -> TimeInterval {
         BuildEstimate.seconds(frameCount: recording.frameCount, photoCount: recording.photoCount,
@@ -109,7 +112,7 @@ enum BuildTime {
     }
 
     static func estimate(for recording: RecordingSummary) -> TimeInterval {
-        let correction = UserDefaults.standard.double(forKey: key)
+        let correction = UserDefaults.standard.double(forKey: key(recording))
         return model(recording) * (correction > 0 ? correction : 1)
     }
 
@@ -118,8 +121,8 @@ enum BuildTime {
         guard predicted > 0, seconds > 1 else { return }
         // Average with what was learned before; ignore wild outliers.
         let ratio = min(max(seconds / predicted, 0.5), 2)
-        let old = UserDefaults.standard.double(forKey: key)
-        UserDefaults.standard.set(old > 0 ? (old + ratio) / 2 : ratio, forKey: key)
+        let old = UserDefaults.standard.double(forKey: key(recording))
+        UserDefaults.standard.set(old > 0 ? (old + ratio) / 2 : ratio, forKey: key(recording))
     }
 
     static func describe(_ seconds: TimeInterval) -> String { BuildEstimate.describe(seconds) }
@@ -249,7 +252,12 @@ struct RecordingDetailView: View {
                     LabeledContent("Triangles", value: report.triangleCount.formatted())
                     LabeledContent("Voxel size", value: String(format: "%.2f mm", report.voxelSizeMM))
                     if let aligned = report.alignedFrameCount {
-                        LabeledContent("Frames aligned", value: "\(aligned) of \(report.frameCount)")
+                        LabeledContent("Frames used", value: "\(aligned) of \(report.consideredFrameCount ?? report.frameCount)")
+                    }
+                    if let note = report.alignmentNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     LabeledContent("Size", value: report.sizeMM.map { String(format: "%.0f", $0) }.joined(separator: " × ") + " mm")
                     if let e = report.sizeErrorMM {

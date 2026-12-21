@@ -72,6 +72,8 @@ public struct ReconstructionOptions: Sendable {
     public var keepShoulders = false
     public var cropMin: SIMD3<Float>?
     public var cropMax: SIMD3<Float>?
+    /// Whole-head scans: widen the crop box where the hair needs it (see CropFitting).
+    public var fitCropToHead = false
     /// Lens distortion to use when the recording has none (borrowed from
     /// another recording made with the same phone).
     public var lensDistortion: LensDistortion?
@@ -144,6 +146,7 @@ public struct ReconstructionOptions: Sendable {
         // around the back, where it isn't: start from frame-by-frame ICP.
         globalRefinement?.start = fullHead ? "icp" : "recorded"
         hairVolume = fullHead
+        fitCropToHead = fullHead
     }
 }
 
@@ -166,6 +169,12 @@ public struct ReconstructionReport: Codable, Sendable {
     public var watertight: Bool
     /// Frames kept after pose refinement (nil when refinement was off or fell back).
     public var alignedFrameCount: Int?
+    /// Frames alignment looked at (a long whole-head scan is thinned out
+    /// first); `alignedFrameCount` of these were placed, the rest left out.
+    public var consideredFrameCount: Int? = nil
+    /// What to know about the alignment when it didn't go as it should, in
+    /// words for the person who made the scan (nil when it did).
+    public var alignmentNote: String? = nil
     /// Mean absolute distance of the kept frames to the global model, per
     /// refinement round (mm).
     public var globalResidualMM: [Float]?
@@ -188,8 +197,43 @@ public struct ReconstructionReport: Codable, Sendable {
     public var peakMemoryMB: Double? = nil
 }
 
+/// Sizes a whole-head scan's crop box to the head in it. The usual box fits a
+/// head with short or tied-up hair; an afro, a wide bun or a hat needs more.
+enum CropFitting {
+    /// Never past this (head frame): beyond it is the room, not the head.
+    static let widest = (min: SIMD3<Float>(-0.22, -0.42, -0.30), max: SIMD3<Float>(0.22, 0.36, 0.17))
+    /// Shoulders start below this height; above it, everything joined to the
+    /// head is hair (or a hat).
+    static let shoulderLine: Float = -0.08
+
+    /// `usual`, grown to take in the surface points above the shoulder line,
+    /// leaving out the farthest half percent on each side (stray bits).
+    static func fit(_ points: [SIMD3<Float>], usual: (SIMD3<Float>, SIMD3<Float>)) -> (SIMD3<Float>, SIMD3<Float>) {
+        let head = points.filter { $0.y > shoulderLine }
+        guard head.count > 200 else { return usual }
+        var (lo, hi) = usual
+        func ends(_ axis: Int) -> (Float, Float) {
+            let v = head.map { $0[axis] }.sorted()
+            return (v[v.count / 200], v[v.count - 1 - v.count / 200])
+        }
+        let gap: Float = 0.01
+        for axis in [0, 2] { lo[axis] = min(lo[axis], max(ends(axis).0 - gap, widest.min[axis])) }
+        for axis in [0, 1] { hi[axis] = max(hi[axis], min(ends(axis).1 + gap, widest.max[axis])) }
+        return (lo, hi)
+    }
+}
+
 public enum Reconstruction {
     public typealias Progress = (_ stage: String, _ fraction: Double) -> Void
+
+    /// Fewer placed frames than this are not a model.
+    static let minPlacedFrames = 10
+
+    /// Says so when enough frames were left out to show in the model.
+    static func leftOutNote(placed: Int, considered: Int) -> String? {
+        guard considered > 0, Double(placed) < 0.75 * Double(considered) else { return nil }
+        return "\(considered - placed) of \(considered) frames could not be placed and were left out, so parts of the head may be rough or filled in. Slower movement, about 30 cm away, helps."
+    }
 
     public static func run(recording folder: URL, options requested: ReconstructionOptions = .init(),
                            progress: @escaping Progress = { _, _ in }) throws -> (mesh: ScanMesh, report: ReconstructionReport) {
@@ -276,6 +320,8 @@ public enum Reconstruction {
         var frameWeight = [Float](repeating: 1, count: frames.count)
         var use = frames.map(\.isPoseTracked)
         var refinedCount: Int?
+        var consideredCount: Int?
+        var alignmentNote: String?
         var recoveredCount: Int?
         var globalResidualMM: [Float]?
         /// Frames fitting worse than typical count less (Cauchy-like).
@@ -319,7 +365,10 @@ public enum Reconstruction {
                     }
                 }
             }
+            // A face and a handful of frames is not a model; try the general way.
+            if let t = tracked, t.acceptedCount < Self.minPlacedFrames { tracked = nil }
             if let t = tracked {
+                consideredCount = t.considered.filter { $0 }.count
                 poses = t.poses
                 use = t.accepted
                 refinedCount = t.acceptedCount
@@ -338,12 +387,19 @@ public enum Reconstruction {
                         (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
                     }
                 }
-                // Keep the recorded poses if alignment found almost nothing to work with.
-                if result.acceptedCount >= max(10, frames.count / 5) {
+                consideredCount = frames.count
+                if result.acceptedCount >= Self.minPlacedFrames {
+                    // Only what was placed: a frame where it was recorded,
+                    // but not where it belongs, does more harm than a gap.
                     poses = result.poses
                     use = result.accepted
                     refinedCount = result.acceptedCount
                 } else {
+                    // Nothing to build on but the recorded positions: those
+                    // the face anchor vouches for, where the recording says so.
+                    let seen = frames.map { $0.faceInWorld != nil }
+                    if seen.filter({ $0 }).count >= Self.minPlacedFrames { use = zip(use, seen).map { $0 && $1 } }
+                    alignmentNote = "The frames could not be aligned to each other, so the model uses the positions recorded during the scan and may be distorted. Try scanning again, starting with the face straight on."
                     global = nil
                 }
             }
@@ -415,17 +471,20 @@ public enum Reconstruction {
                 }
             }
         }
+        if alignmentNote == nil, let placed = refinedCount, let looked = consideredCount {
+            alignmentNote = Self.leftOutNote(placed: placed, considered: looked)
+        }
         var refinedPose: [Int: simd_float4x4] = [:]
         for (i, frame) in frames.enumerated() where use[i] { refinedPose[frame.index] = poses[i] }
 
-        func fuse(_ volume: MetalTSDFVolume, stage: String) throws {
+        func fuse(_ volume: MetalTSDFVolume, stage: String, share: ClosedRange<Double> = 0...1) throws {
             for (i, frame) in frames.enumerated() {
                 guard use[i] else { continue }
                 let depth = try manifest.loadDepth(frame, in: folder)
                 volume.integrate(depth, cameraToWorld: poses[i],
                                  depthIntrinsics: frame.depthIntrinsics(in: manifest), frameWeight: frameWeight[i])
                 if i % 32 == 31 { volume.waitUntilCompleted() } // bound queued GPU memory
-                progress(stage, Double(i + 1) / Double(frames.count))
+                progress(stage, share.lowerBound + (share.upperBound - share.lowerBound) * Double(i + 1) / Double(frames.count))
             }
             volume.waitUntilCompleted()
         }
@@ -446,6 +505,14 @@ public enum Reconstruction {
             ground = coarseMesh.estimateGroundHeight(below: focus.y) ?? manifest.groundHeight
             if let g = ground { coarseMesh.removeTriangles(belowY: g + options.coarseVoxelSize * 1.5) }
         }
+        if options.fitCropToHead, let lo = options.cropMin, let hi = options.cropMax {
+            // Make room for hair that reaches past the usual box.
+            let wide = CropFitting.widest
+            var roomy = coarseMesh
+            roomy.crop(min: simd_min(lo, wide.min), max: simd_max(hi, wide.max))
+            if options.isolateSubject { roomy.keepComponent(nearestTo: focus) }
+            (options.cropMin, options.cropMax) = CropFitting.fit(roomy.positions, usual: (lo, hi))
+        }
         if let lo = options.cropMin, let hi = options.cropMax { coarseMesh.crop(min: lo, max: hi) }
         if options.isolateSubject { coarseMesh.keepComponent(nearestTo: focus) }
         let subjectBounds = coarseMesh.bounds ?? (min: focus - 0.15, max: focus + 0.15)
@@ -459,9 +526,9 @@ public enum Reconstruction {
         var mesh = try timed("fine") { () throws -> ScanMesh in
             let fine = try MetalTSDFVolume(dimension: dim, voxelSize: voxel, origin: origin,
                                            truncation: max(voxel * options.truncationVoxels, options.truncationFloor), settings: options.fusion)
-            try fuse(fine, stage: "Fusing depth")
-            progress("Building mesh", 0)
-            if options.hairVolume, env["HEADFORM_HAIR"] != "0" {
+            let hairToo = options.hairVolume && env["HEADFORM_HAIR"] != "0"
+            try fuse(fine, stage: "Fusing depth", share: 0...(hairToo ? 0.65 : 1))
+            if hairToo {
                 var loose = options.fusion
                 loose.edgeThreshold = 0.15
                 loose.angleWeighting = false
@@ -469,9 +536,10 @@ public enum Reconstruction {
                 let hairDim = Int((side / size).rounded(.up))
                 let hair = try MetalTSDFVolume(dimension: hairDim, voxelSize: size, origin: (lo + hi) / 2 - Float(hairDim) * size / 2,
                                                truncation: options.hairTruncation, settings: loose)
-                try fuse(hair, stage: "Fusing depth")
+                try fuse(hair, stage: "Fusing depth", share: 0.65...1)
                 fine.fillIn(from: hair, strength: env["HEADFORM_HAIR_STRENGTH"].flatMap(Float.init) ?? options.hairStrength, minCoarseWeight: options.minWeight)
             }
+            progress("Building mesh", 0)
             return fine.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }
         }
 
@@ -496,7 +564,7 @@ public enum Reconstruction {
         }
 
         // Keyframes whose frame was rejected by alignment would paint the wrong colors.
-        let keyframes = manifest.frames.filter { $0.imageFile != nil && (refinedCount == nil || refinedPose[$0.index] != nil) }
+        let keyframes = manifest.frames.filter { $0.imageFile != nil && refinedPose[$0.index] != nil }
         var textureInfo: (charts: Int, texelMM: Float, size: Int)?
         var regions: [FaceRegion] = []
         var eyeReport: EyeReport?
@@ -647,7 +715,8 @@ public enum Reconstruction {
             vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount,
             sizeMM: sizeMM, referenceMM: manifest.referenceDimensionsMM, sizeErrorMM: sizeError,
             groundHeight: ground, watertight: mesh.isWatertight,
-            alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings,
+            alignedFrameCount: refinedCount, consideredFrameCount: consideredCount ?? refinedCount.map { _ in frames.count },
+            alignmentNote: alignmentNote, globalResidualMM: globalResidualMM, stageSeconds: timings,
             untrackedFrameCount: untrackedCount > 0 ? untrackedCount : nil,
             recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil,
             holes: holeReport,

@@ -132,7 +132,8 @@ func describe(_ r: ReconstructionReport) -> String {
     let size = r.sizeMM.map { String(format: "%.1f", $0) }.joined(separator: " x ")
     var s = "\(r.triangleCount) triangles, voxel \(String(format: "%.2f", r.voxelSizeMM)) mm, size \(size) mm"
     if let e = r.sizeErrorMM { s += ", size error \(String(format: "%.1f", e)) mm" }
-    if let a = r.alignedFrameCount { s += ", \(a)/\(r.frameCount) frames aligned" }
+    if let a = r.alignedFrameCount { s += ", \(a) of \(r.consideredFrameCount ?? r.frameCount) frames placed (\(r.frameCount) recorded)" }
+    if let note = r.alignmentNote { s += "\nNote: \(note)" }
     return s
 }
 

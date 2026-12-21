@@ -314,7 +314,7 @@ public final class TextureBaker {
             let c = image.sample(q.x, q.y)
             let m = SIMD3<Float>(mesh.colors[v])
             // Skip clipped highlights and near-black (hair, nostrils): no exposure information.
-            guard c.max() < 245, m.max() < 245, c.min() > 25, m.min() > 25 else { continue }
+            guard c.max() < 245, m.max() < 245, c.max() > 35, m.max() > 35 else { continue }
             sumImage += c; sumMesh += m; n += 1
         }
         guard n > 300 else { return .one }

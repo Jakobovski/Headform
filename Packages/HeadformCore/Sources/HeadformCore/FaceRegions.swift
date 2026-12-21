@@ -406,7 +406,8 @@ extension FaceRegions {
             }
             if bestW > 0 { members[best].append(i) }
         }
-        func usable(_ c: SIMD3<Float>) -> Bool { c.max() < 245 && c.min() > 20 }
+        // By the brightest channel: dark skin has little blue, and still a tone to match.
+        func usable(_ c: SIMD3<Float>) -> Bool { c.max() < 245 && c.max() > 30 }
         func luma(_ c: SIMD3<Float>) -> Float { dot(c, SIMD3(0.299, 0.587, 0.114)) }
         for (r, region) in regions.enumerated() where !members[r].isEmpty {
             let idx = members[r]

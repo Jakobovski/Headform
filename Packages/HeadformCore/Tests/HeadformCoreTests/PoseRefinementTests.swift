@@ -14,7 +14,7 @@ final class PoseRefinementTests: XCTestCase {
         func radius(_ d: SIMD3<Float>) -> Float { 0.09 + 0.006 * sin(9 * d.x) * cos(7 * d.y) + 0.004 * sin(11 * d.z) }
         for v in 0..<height {
             for u in 0..<width {
-                let dirCam = normalize(SIMD3((Float(u) - k.z) / k.x, -(Float(v) - k.w) / k.y, -1))
+                let dirCam = normalize(SIMD3((Float(u) + 0.5 - k.z) / k.x, -(Float(v) + 0.5 - k.w) / k.y, -1))
                 let dir = r * dirCam
                 // March to the implicit surface |p| = radius(p/|p|).
                 var t: Float = 0.1
@@ -72,14 +72,14 @@ final class PoseRefinementTests: XCTestCase {
     #if canImport(Metal)
     func testGlobalRefinementPullsOutliersOntoTheModel() throws {
         let k = SIMD4<Float>(130, 130, 80, 60)
-        let truth = (0..<10).map { i -> simd_float4x4 in
-            let a = Float(i) * 0.12 - 0.5
-            return lookAtOrigin(from: SIMD3(0.3 * sin(a), 0.015 * Float(i - 5), 0.3 * cos(a)))
+        let truth = (0..<30).map { i -> simd_float4x4 in
+            let a = Float(i) * 0.04 - 0.58
+            return lookAtOrigin(from: SIMD3(0.3 * sin(a), 0.005 * Float(i - 15), 0.3 * cos(a)))
         }
-        let depths = truth.map { renderDepth($0, k: k) }
+        let depths = truth.map { FakeHead.depth($0) }   // unlike the sphere, it stops a frame from sliding sideways
         // Most poses are right; three are off by 2-3 mm and about half a degree.
         var recorded = truth
-        let wrong = [2, 5, 8]
+        let wrong = [7, 15, 23]
         for (n, i) in wrong.enumerated() {
             let rot = simd_float4x4(simd_quatf(angle: 0.008, axis: normalize(SIMD3(1, Float(n), 1))))
             recorded[i] = rot * recorded[i]

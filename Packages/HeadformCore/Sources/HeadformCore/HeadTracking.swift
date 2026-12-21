@@ -31,7 +31,8 @@ public enum HeadTracking {
         public var coarseVoxel: Float = 0.003
         public var coarseTruncationVoxels: Float = 7
         public var pixelStride = 3
-        public var minPoints = 1200
+        /// Fewest points to align a frame on, as a share of the depth pixels sampled.
+        public var minPointShare: Float = 0.035
         /// Share of the frame's points on the head that must land on known surface.
         public var minOverlap: Float = 0.35
         /// Largest accepted residual, as a multiple of the face frames' median.
@@ -46,13 +47,13 @@ public enum HeadTracking {
         /// may move further: the person moved their head while the walk had
         /// lost it.
         public var strongOverlap: Float = 0.75
-        public var strongPoints = 4000
+        public var strongPointShare: Float = 0.12
         public var strongMaxShift: Float = 0.08
         public var strongMaxAngle: Float = 0.45
         /// Align and fuse about this many frames, evenly spread in time, plus
         /// every frame with a photo. A whole-head recording has thousands, a
         /// few millimeters apart; more of them cost time, not detail.
-        public var targetFrames = 1100
+        public var targetFrames = HeadFrames.target
         public init() {}
     }
 
@@ -150,7 +151,7 @@ public enum HeadTracking {
                              loadFrame: (Int) throws -> (DepthFrame, SIMD4<Float>)) throws -> Result? {
         // Jumps are found on the full recording, before frames are skipped.
         guard let full = startingPoses(frames, settings: settings) else { return nil }
-        let step = max(1, Int((Float(frames.count) / Float(max(settings.targetFrames, 1))).rounded(.up)))
+        let step = HeadFrames.step(frames: frames.count, target: settings.targetFrames)
         let chosen = frames.indices.filter { $0 % step == 0 || frames[$0].imageFile != nil }
         let r = try track(chosen.map { frames[$0] },
                           start: (chosen.map { full.poses[$0] }, chosen.map { full.anchored[$0] }, chosen.map { full.segment[$0] }),
@@ -225,7 +226,9 @@ public enum HeadTracking {
         func attempt(_ f: Int, starts: [simd_float4x4], gap: Float, jumped: Bool) throws -> Bool {
             let (d, k) = try loadFrame(f)
             let pts = GlobalRefinement.points(d, k, stride: settings.pixelStride, fusion: fusion)
-            guard pts.count >= settings.minPoints else { return false }
+            let sampled = Float((d.width / settings.pixelStride) * (d.height / settings.pixelStride))
+            let minPoints = Int(settings.minPointShare * sampled), strongPoints = Int(settings.strongPointShare * sampled)
+            guard pts.count >= minPoints else { return false }
             /// The points that lie on the head (inside the region), camera space.
             func onHead(_ pose: simd_float4x4) -> [SIMD3<Float>] {
                 pts.filter { p in
@@ -246,8 +249,8 @@ public enum HeadTracking {
                         let mm = res * 1000, overlap = Float(count) / Float(max(head.count, 1))
                         let moved = distance(pose, s)
                         if debug { note += String(format: " [%.2fmm overlap %.2f n %d moved %.1fmm %.1fdeg]", mm, overlap, count, moved.shift * 1000, moved.angle * 57.3) }
-                        guard count >= settings.minPoints, overlap >= settings.minOverlap, mm <= maxResidual else { continue }
-                        let strong = overlap >= settings.strongOverlap && count >= settings.strongPoints
+                        guard count >= minPoints, overlap >= settings.minOverlap, mm <= maxResidual else { continue }
+                        let strong = overlap >= settings.strongOverlap && count >= strongPoints
                             && moved.shift <= settings.strongMaxShift && moved.angle <= settings.strongMaxAngle
                         guard strong || (!jumped && moved.shift <= settings.maxShift + settings.maxShiftPerSecond * gap
                                          && moved.angle <= settings.maxAngle + settings.maxAnglePerSecond * gap) else { continue }
