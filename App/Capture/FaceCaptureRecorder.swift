@@ -438,7 +438,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         switch mode {
         case .face:
             guard let (region, pass) = c.nextTarget(Coverage.faceRegions) else {
-                return "Finish tilting all the way down. Then you've covered everything twice, tap stop."
+                return "Finish tilting all the way down, then come back to the center. You've covered everything twice, tap stop."
             }
             // A direction counts as soon as the head is partly turned, so
             // each prompt first asks to finish the current turn.
@@ -446,11 +446,11 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             switch region {
             case "left":
                 return pass > 1
-                    ? "Finish tilting all the way down. Then let's do it all once more: very slowly turn your head to the left again"
+                    ? "Finish tilting all the way down. Then come back to the center, and let's do it all once more: very slowly turn your head to the left again"
                     : "Very slowly turn your head all the way to the left"
             case "right": return "Keep going all the way to the left. Once you're there, turn very slowly all the way to the right\(again)"
-            case "up": return "Keep going all the way to the right. Once you're there, come back and tilt your chin all the way up\(again)"
-            default: return "Keep tilting all the way up. Once you're there, tilt your chin all the way down\(again)"
+            case "up": return "Keep going all the way to the right. Once you're there, come back to the center, then tilt your chin all the way up\(again)"
+            default: return "Keep tilting all the way up. Once you're there, come back to the center, then tilt your chin all the way down\(again)"
             }
         case .fullHead:
             guard let (region, pass) = c.nextTarget(Coverage.headRegions) else {
