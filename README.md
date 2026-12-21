@@ -16,7 +16,7 @@ It is free and open source, with no account and no cloud. Your scans stay on
 your iPhone unless you choose to share them.
 
 <p align="center">
-  <a href="https://apps.apple.com/app/id0000000000"><img alt="Download on the App Store (coming soon)" src="https://img.shields.io/badge/Download_on_the-App_Store_(coming_soon)-0D96F6?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://apps.apple.com/app/id6850285520"><img alt="Download on the App Store" src="https://img.shields.io/badge/Download_on_the-App_Store-0D96F6?style=for-the-badge&logo=apple&logoColor=white"></a>
 </p>
 
 ## Screenshots
@@ -65,7 +65,7 @@ An iPhone with Face ID, running iOS 17 or later.
 
 ## Install
 
-**App Store:** coming soon.
+**App Store:** [Headform: 3D Face Scan](https://apps.apple.com/app/id6850285520). The link goes live once the first version is released.
 
 **From source:** see [Build and run](#build-and-run).
 
