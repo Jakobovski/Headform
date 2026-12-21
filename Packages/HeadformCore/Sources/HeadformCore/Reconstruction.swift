@@ -258,6 +258,18 @@ public enum Reconstruction {
         var refinedCount: Int?
         var recoveredCount: Int?
         var globalResidualMM: [Float]?
+        /// Frames fitting worse than typical count less (Cauchy-like).
+        func residualWeights(_ residuals: [Float]) -> [Float] {
+            var out = frameWeight
+            let r = residuals.enumerated().filter { use[$0.offset] && $0.element.isFinite }.map(\.element).sorted()
+            guard options.residualFrameWeights, !r.isEmpty else { return out }
+            let median = max(r[r.count / 2], 1e-3)
+            for (i, x) in residuals.enumerated() where x.isFinite {
+                let t = x / median
+                out[i] = min(1, max(0.2, 2 / (1 + t * t)))
+            }
+            return out
+        }
         if options.refinePoses == true {
             var global = options.globalRefinement
             if env["HEADFORM_GLOBAL"] == "0" { global = nil }
@@ -267,10 +279,29 @@ public enum Reconstruction {
             let region = options.refinement.regionMin.flatMap { lo in options.refinement.regionMax.map { (lo, $0) } }
             if region == nil { global = nil }
 
+            // Whole-head scans: track the head from the face around the back.
+            var tracked: HeadTracking.Result?
+            if captureMode == "head", let g = global, let (lo, hi) = region, env["HEADFORM_HEAD_TRACKING"] != "0" {
+                tracked = try timed("align") {
+                    try HeadTracking.track(frames: frames, regionMin: lo, regionMax: hi, fusion: options.fusion,
+                                           global: g, progress: progress) { i in
+                        (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+                    }
+                }
+            }
+            if let t = tracked {
+                poses = t.poses
+                use = t.accepted
+                refinedCount = t.acceptedCount
+                globalResidualMM = t.meanResidualMM
+                frameWeight = residualWeights(t.residualMM)
+                global = nil   // already refined
+            }
+
             // Frame-by-frame alignment, unless the global refinement starts
             // from the recorded poses (face scans: the face anchor is steady,
             // and sequential ICP only adds drift there).
-            if global?.start != "recorded" {
+            if tracked == nil, global?.start != "recorded" {
                 let result = try timed("align") {
                     try PoseRefinement.refine(initialPoses: poses, settings: options.refinement,
                                               progress: { progress("Aligning frames", $0) }) { i in
@@ -305,17 +336,7 @@ public enum Reconstruction {
                     for (i, r) in result.frameResidualMM.enumerated() where r > cut || !r.isFinite { use[i] = false }
                 }
                 refinedCount = use.filter { $0 }.count
-                if options.residualFrameWeights {
-                    // Frames fitting worse than typical count less (Cauchy-like).
-                    let r = result.frameResidualMM.enumerated().filter { use[$0.offset] && $0.element.isFinite }.map(\.element).sorted()
-                    if !r.isEmpty {
-                        let median = max(r[r.count / 2], 1e-3)
-                        for (i, x) in result.frameResidualMM.enumerated() where x.isFinite {
-                            let t = x / median
-                            frameWeight[i] = min(1, max(0.2, 2 / (1 + t * t)))
-                        }
-                    }
-                }
+                frameWeight = residualWeights(result.frameResidualMM)
                 globalResidualMM = result.meanResidualMM
                 if env["HEADFORM_DEBUG_ALIGN"] != nil {
                     FileHandle.standardError.write("global residual mm per round: \(result.meanResidualMM)\n".data(using: .utf8)!)
