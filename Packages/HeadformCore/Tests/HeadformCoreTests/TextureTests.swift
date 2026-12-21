@@ -91,6 +91,73 @@ final class TextureTests: XCTestCase {
         assertNoOverlap(atlas.mesh, size: 256)
     }
 
+    /// UVs follow glTF: origin at the image's top left, v grows down the
+    /// rows. The texel a vertex's UV points at must hold that vertex's
+    /// surface point, and every exporter must turn that into its own format's
+    /// convention (glTF as-is; OBJ and PLY count v up from the bottom).
+    func testUVsPointAtTheirTexelsTopLeftOriginAndExportersFollowTheirFormats() throws {
+        let size = 256
+        let input = sphere(radius: 0.1)
+        let atlas = TextureAtlas.unwrap(input, size: size)
+        let texels = TextureAtlas.rasterize(atlas.mesh, size: size)
+        var at = [Int: SIMD3<Float>]()
+        for (i, t) in texels.index.enumerated() { at[Int(t)] = texels.position[i] }
+        let texel = 0.1 * 2 * Float.pi / Float(size)  // generous: a few texels of surface
+        var checked = 0, near = 0
+        for (vi, uv) in atlas.mesh.uvs.enumerated() {
+            let x = Int(uv.x * Float(size)), y = Int(uv.y * Float(size))  // row y counted from the top
+            var best = Float.infinity
+            for dy in -1...1 { for dx in -1...1 { if let p = at[(y + dy) * size + x + dx] { best = min(best, simd_distance(p, atlas.mesh.positions[vi])) } } }
+            guard best.isFinite else { continue }
+            checked += 1
+            if best < 4 * texel { near += 1 }
+        }
+        XCTAssertGreaterThan(checked, atlas.mesh.vertexCount / 2)
+        XCTAssertGreaterThan(Double(near), Double(checked) * 0.99, "UV v does not count rows from the top")
+
+        var mesh = atlas.mesh
+        mesh.texture = RGBAImage(width: 4, height: 4, pixels: [UInt8](repeating: 128, count: 64))
+        // GLB: TEXCOORD_0 is written exactly as stored (glTF is top-left).
+        let glb = try MeshExporter.makeGLB(mesh)
+        let jsonLength = Int(glb.subdata(in: 12..<16).withUnsafeBytes { $0.load(as: UInt32.self) })
+        let json = try JSONSerialization.jsonObject(with: glb.subdata(in: 20..<(20 + jsonLength))) as! [String: Any]
+        let primitive = ((json["meshes"] as! [[String: Any]])[0]["primitives"] as! [[String: Any]])[0]
+        let accessor = (json["accessors"] as! [[String: Any]])[(primitive["attributes"] as! [String: Int])["TEXCOORD_0"]!]
+        let view = (json["bufferViews"] as! [[String: Any]])[accessor["bufferView"] as! Int]
+        let bin = glb.subdata(in: (20 + jsonLength + 8)..<glb.count)
+        let offset = view["byteOffset"] as! Int
+        for i in [0, mesh.vertexCount / 2, mesh.vertexCount - 1] {
+            let u = bin.subdata(in: (offset + 8 * i)..<(offset + 8 * i + 4)).withUnsafeBytes { $0.load(as: Float.self) }
+            let v = bin.subdata(in: (offset + 8 * i + 4)..<(offset + 8 * i + 8)).withUnsafeBytes { $0.load(as: Float.self) }
+            XCTAssertEqual(u, mesh.uvs[i].x); XCTAssertEqual(v, mesh.uvs[i].y)
+        }
+        // OBJ: vt v = 1 - v.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let obj = dir.appendingPathComponent("m.obj")
+        try MeshExporter.writeOBJ(mesh, to: obj, textureFile: "t.jpg")
+        let vts = try String(contentsOf: obj, encoding: .utf8).split(separator: "\n").filter { $0.hasPrefix("vt ") }
+        XCTAssertEqual(vts.count, mesh.vertexCount)
+        let first = vts[0].split(separator: " ").compactMap { Float($0) }
+        XCTAssertEqual(first[1], 1 - mesh.uvs[0].y, accuracy: 1e-5)
+        // PLY round trip keeps the stored convention.
+        let ply = dir.appendingPathComponent("m.ply")
+        try MeshExporter.writePLY(mesh, to: ply, textureFile: "t.jpg")
+        let back = try MeshImporter.readPLY(ply)
+        XCTAssertEqual(back.uvs.count, mesh.vertexCount)
+        XCTAssertEqual(back.uvs[0].y, mesh.uvs[0].y, accuracy: 1e-5)
+        // A textured PLY Headform wrote before the fix (t from the top, no origin comment) still loads right.
+        var bytes = try Data(contentsOf: ply)
+        let marker = Data("comment TextureOrigin bottom-left\n".utf8)
+        bytes.replaceSubrange(bytes.range(of: marker)!, with: Data())
+        let tOffset = bytes.range(of: Data("end_header\n".utf8))!.upperBound + 4 * 6 + 3 + 4
+        var flipped = 1 - bytes.subdata(in: tOffset..<(tOffset + 4)).withUnsafeBytes { $0.load(as: Float.self) }
+        bytes.replaceSubrange(tOffset..<(tOffset + 4), with: Data(bytes: &flipped, count: 4))
+        try bytes.write(to: ply)
+        XCTAssertEqual(try MeshImporter.readPLY(ply).uvs[0].y, mesh.uvs[0].y, accuracy: 1e-5)
+    }
+
     #if canImport(Metal)
     func testBakerPaintsFromThePhotoAndSkipsHiddenViews() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("no Metal device") }

@@ -223,8 +223,8 @@ public enum TextureAtlas {
                     out.positions.append(p)
                     if hasNormals { out.normals.append(mesh.normals[Int(vi)]) }
                     if hasColors { out.colors.append(mesh.colors[Int(vi)]) }
-                    // v grows down in the image; flip so the chart isn't mirrored.
-                    uvs.append(SIMD2(px / Float(size), 1 - py / Float(size)))
+                    // glTF convention: origin at the image's top left, v down (row py).
+                    uvs.append(SIMD2(px / Float(size), py / Float(size)))
                     out.indices.append(n)
                 }
                 triangleChart.append(Int32(c))
@@ -294,7 +294,7 @@ public enum TextureAtlas {
                 let start = c * tCount / chunks, end = (c + 1) * tCount / chunks
                 for t in start..<end {
                     let i = (0..<3).map { Int(mesh.indices[3 * t + $0]) }
-                    let q = i.map { SIMD2(mesh.uvs[$0].x, 1 - mesh.uvs[$0].y) * Float(size) }
+                    let q = i.map { mesh.uvs[$0] * Float(size) }
                     let p = i.map { mesh.positions[$0] }
                     let n = i.map { hasNormals ? mesh.normals[$0] : .zero }
                     let col = i.map { hasColors ? SIMD3<Float>(mesh.colors[$0]) : SIMD3<Float>(repeating: 200) }

@@ -37,7 +37,7 @@ enum MeshRenderer {
         let normals = SCNGeometrySource(normals: mesh.normals.map { SCNVector3($0.x, $0.y, $0.z) })
         var sources = [vertices, normals]
         if textured {
-            sources.append(SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat(1 - $0.y)) }))
+            sources.append(SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }))
         } else if !shaded, mesh.colors.count == mesh.vertexCount {
             // sRGB bytes; SceneKit reads vertex colors as linear (same as the app).
             let linear: [Float] = (0...255).map { i in

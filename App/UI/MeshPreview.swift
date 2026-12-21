@@ -44,7 +44,7 @@ struct MeshPreview: UIViewRepresentable {
         let geometry: SCNGeometry
         if let texture = mesh.texture?.cgImage, mesh.uvs.count == mesh.vertexCount {
             // SceneKit puts v = 0 at the bottom of the image; glTF-style UVs at the top.
-            let uvs = SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat(1 - $0.y)) })
+            let uvs = SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })
             geometry = SCNGeometry(sources: [vertices, normals, uvs], elements: [element])
             material.diffuse.contents = texture
             material.diffuse.mipFilter = .linear

@@ -9,7 +9,9 @@ public enum MeshExporter {
     /// comment naming the image beside it (MeshLab's convention).
     public static func writePLY(_ mesh: ScanMesh, to url: URL, textureFile: String? = nil) throws {
         let hasUVs = textureFile != nil && mesh.uvs.count == mesh.vertexCount
-        let texComment = hasUVs ? "comment TextureFile \(textureFile!)\n" : ""
+        // t counts up from the image's bottom (MeshLab, Blender); the second
+        // comment tells our importer this file is not from before that fix.
+        let texComment = hasUVs ? "comment TextureFile \(textureFile!)\ncomment TextureOrigin bottom-left\n" : ""
         let uvProps = hasUVs ? "property float s\nproperty float t\n" : ""
         let header = """
         ply

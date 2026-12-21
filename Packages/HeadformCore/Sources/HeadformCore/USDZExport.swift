@@ -20,8 +20,8 @@ extension MeshExporter {
             sources.append(SCNGeometrySource(normals: mesh.normals.map { SCNVector3($0.x, $0.y, $0.z) }))
         }
         if textured {
-            // SceneKit's v runs up from the bottom of the image.
-            sources.append(SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat(1 - $0.y)) }))
+            // SceneKit, like glTF, puts the texture's origin at the top left.
+            sources.append(SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }))
         } else if mesh.colors.count == mesh.vertexCount {
             // USD display colors are linear.
             let linear: [Float] = (0...255).map { i in
