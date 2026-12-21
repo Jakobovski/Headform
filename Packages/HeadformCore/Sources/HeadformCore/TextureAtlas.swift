@@ -49,7 +49,14 @@ public enum TextureAtlas {
             area[t] = 0.5 * length(n)
             faceNormal[t] = normalizeSafe(n)
         }
-        let centroid = (0..<tCount).map { t in (P[Int(I[3 * t])] + P[Int(I[3 * t + 1])] + P[Int(I[3 * t + 2])]) / 3 }
+        // Spelled out: as one expression this times out Xcode's type checker on CI.
+        let centroid: [SIMD3<Float>] = (0..<tCount).map { (t: Int) -> SIMD3<Float> in
+            let a: SIMD3<Float> = P[Int(I[3 * t])]
+            let b: SIMD3<Float> = P[Int(I[3 * t + 1])]
+            let c: SIMD3<Float> = P[Int(I[3 * t + 2])]
+            let sum: SIMD3<Float> = a + b + c
+            return sum / 3
+        }
         // Triangle adjacency across shared edges.
         let adjacency = triangleAdjacency(I, tCount: tCount)
 

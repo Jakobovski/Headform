@@ -9,32 +9,59 @@ enum FakeHead {
         func bump(_ at: SIMD3<Float>, _ height: Float, _ width: Float) -> Float {
             height * exp(-simd_distance_squared(d, simd_normalize(at)) / (width * width))
         }
-        return 0.085 + 0.004 * sin(9 * d.x + 1) * cos(8 * d.y) + 0.004 * sin(10 * d.z + 2 * d.x)
-            + bump(SIMD3(0, -0.1, 1), 0.018, 0.25) + bump(SIMD3(1, 0, -0.1), 0.012, 0.2) + bump(SIMD3(-1, 0.05, -0.1), 0.012, 0.2)
-            + bump(SIMD3(0.4, 0.5, -1), 0.012, 0.3)
+        // In steps: as one expression this times out Xcode's type checker on CI.
+        let ripple: Float = 0.004 * sin(9 * d.x + 1) * cos(8 * d.y)
+        let ridge: Float = 0.004 * sin(10 * d.z + 2 * d.x)
+        let nose: Float = bump(SIMD3<Float>(0, -0.1, 1), 0.018, 0.25)
+        let rightEar: Float = bump(SIMD3<Float>(1, 0, -0.1), 0.012, 0.2)
+        let leftEar: Float = bump(SIMD3<Float>(-1, 0.05, -0.1), 0.012, 0.2)
+        let back: Float = bump(SIMD3<Float>(0.4, 0.5, -1), 0.012, 0.3)
+        var r: Float = 0.085
+        r += ripple + ridge
+        r += nose + rightEar + leftEar + back
+        return r
     }
 
     static let width = 160, height = 120
     static let k = SIMD4<Float>(130, 130, 80, 60)
 
+    // Small typed steps throughout: longer expressions time out Xcode's type checker on CI.
+
+    /// Direction through the middle of a pixel, camera space.
+    static func ray(_ u: Int, _ v: Int) -> SIMD3<Float> {
+        let x: Float = (Float(u) + 0.5 - k.z) / k.x
+        let y: Float = (Float(v) + 0.5 - k.w) / k.y
+        return simd_normalize(SIMD3<Float>(x, -y, -1))
+    }
+
+    /// Distance along the ray to the surface, nil when it misses.
+    static func march(from o: SIMD3<Float>, along dir: SIMD3<Float>) -> Float? {
+        let distance: Float = simd_length(o)
+        var t: Float = max(0.05, distance - 0.13)
+        for _ in 0..<60 {
+            let p: SIMD3<Float> = o + dir * t
+            let l: Float = simd_length(p)
+            let f: Float = l - radius(p / l)
+            if f < 0.00005 { return t }
+            t += f * 0.6
+            if t > distance + 0.13 { return nil }
+        }
+        return nil
+    }
+
     /// Its depth image from `cameraToHead`.
     static func depth(_ cameraToHead: simd_float4x4) -> DepthFrame {
         var out = [Float](repeating: 0, count: width * height)
-        let o = SIMD3(cameraToHead.columns.3.x, cameraToHead.columns.3.y, cameraToHead.columns.3.z)
-        out.withUnsafeMutableBufferPointer { buf in
-            nonisolated(unsafe) let buf = buf
-            DispatchQueue.concurrentPerform(iterations: height) { v in
+        let eye: SIMD4<Float> = cameraToHead.columns.3
+        let o = SIMD3<Float>(eye.x, eye.y, eye.z)
+        out.withUnsafeMutableBufferPointer { (pixels: inout UnsafeMutableBufferPointer<Float>) -> Void in
+            nonisolated(unsafe) let buf = pixels
+            DispatchQueue.concurrentPerform(iterations: height) { (v: Int) -> Void in
                 for u in 0..<width {
-                    let c = simd_normalize(SIMD3((Float(u) + 0.5 - k.z) / k.x, -(Float(v) + 0.5 - k.w) / k.y, -1))
-                    let w = cameraToHead * SIMD4(c, 0), dir = SIMD3(w.x, w.y, w.z)
-                    var t = max(0.05, simd_length(o) - 0.13), hit = false
-                    for _ in 0..<60 {
-                        let p = o + dir * t, l = simd_length(p), f = l - radius(p / l)
-                        if f < 0.00005 { hit = true; break }
-                        t += f * 0.6
-                        if t > simd_length(o) + 0.13 { break }
-                    }
-                    if hit { buf[v * width + u] = -c.z * t }
+                    let c: SIMD3<Float> = ray(u, v)
+                    let w: SIMD4<Float> = cameraToHead * SIMD4<Float>(c, 0)
+                    guard let t = march(from: o, along: SIMD3<Float>(w.x, w.y, w.z)) else { continue }
+                    buf[v * width + u] = -c.z * t
                 }
             }
         }
@@ -64,18 +91,24 @@ final class WholeHeadTests: XCTestCase {
         let n = 110
         var truth: [simd_float4x4] = [], frames: [CaptureFrame] = []
         for i in 0..<n {
-            let turn = 2 * Float.pi * Float(i) / Float(n - 1), t = Double(i) * 0.15
-            truth.append(FakeHead.lookAt(from: SIMD3(0.3 * sin(turn), 0.04 * sin(2 * turn), 0.3 * cos(turn))))
+            let turn: Float = 2 * Float.pi * Float(i) / Float(n - 1)
+            let t: Double = Double(i) * 0.15
+            let ex: Float = 0.3 * sin(turn), ey: Float = 0.04 * sin(2 * turn), ez: Float = 0.3 * cos(turn)
+            truth.append(FakeHead.lookAt(from: SIMD3<Float>(ex, ey, ez)))
             // The head in the world: a slow drift and nod.
-            let s = Float(i) / Float(n)
-            var head = simd_float4x4(simd_quatf(angle: 0.12 * sin(5 * s), axis: SIMD3(1, 0, 0)))
-            head.columns.3 = SIMD4(0.03 * s, 0.01 * sin(6 * s), -0.4 + 0.02 * s, 1)
+            let s: Float = Float(i) / Float(n)
+            let nod: Float = 0.12 * sin(5 * s)
+            var head = simd_float4x4(simd_quatf(angle: nod, axis: SIMD3<Float>(1, 0, 0)))
+            let hx: Float = 0.03 * s, hy: Float = 0.01 * sin(6 * s), hz: Float = -0.4 + 0.02 * s
+            head.columns.3 = SIMD4<Float>(hx, hy, hz, 1)
             // World tracking loses itself at frames 5 and 60.
             var jump = matrix_identity_float4x4
             if i >= 5 { jump.columns.3 = SIMD4(2.1, 0.3, -1, 1) }
             if i >= 60 { jump = simd_float4x4(simd_quatf(angle: 0.3, axis: SIMD3(0, 1, 0))); jump.columns.3 = SIMD4(1.7, 0.1, -1.2, 1) }
-            let headOn = min(turn, 2 * .pi - turn) < 0.6
-            frames.append(frame(i, time: t, cameraInWorld: jump * head * truth[i], faceInWorld: headOn ? jump * head : nil, stored: matrix_identity_float4x4))
+            let headOn: Bool = min(turn, 2 * Float.pi - turn) < 0.6
+            let headInWorld: simd_float4x4 = jump * head
+            let cameraInWorld: simd_float4x4 = headInWorld * truth[i]
+            frames.append(frame(i, time: t, cameraInWorld: cameraInWorld, faceInWorld: headOn ? headInWorld : nil, stored: matrix_identity_float4x4))
         }
         let blank = 40..<45
         let empty = DepthFrame(width: FakeHead.width, height: FakeHead.height, depth: [Float](repeating: 0, count: FakeHead.width * FakeHead.height),
@@ -92,15 +125,23 @@ final class WholeHeadTests: XCTestCase {
         // Every frame it vouches for is where it belongs, behind the head too.
         for i in 0..<n where result.accepted[i] {
             let pts = GlobalRefinement.points(depths[i], FakeHead.k, stride: 5, fusion: MetalTSDFVolume.Settings())
-            let off = pts.map { simd_length(result.poses[i] * SIMD4($0, 1) - truth[i] * SIMD4($0, 1)) }.reduce(0, +) / Float(pts.count)
+            var sum: Float = 0
+            for q in pts {
+                let found: SIMD4<Float> = result.poses[i] * SIMD4<Float>(q, 1)
+                let wanted: SIMD4<Float> = truth[i] * SIMD4<Float>(q, 1)
+                sum += simd_length(found - wanted)
+            }
+            let off: Float = sum / Float(pts.count)
             XCTAssertLessThan(off * 1000, 1.5, "frame \(i) lands \(off * 1000) mm off")
         }
     }
 
     /// No head-on view of the face: this way of tracking says it can't, rather than guess.
     func testTrackingDeclinesAScanThatNeverSeesTheFace() throws {
-        let frames = (0..<30).map { i -> CaptureFrame in
-            let c = FakeHead.lookAt(from: SIMD3(0.3 * sin(2 + 0.05 * Float(i)), 0, 0.3 * cos(2 + 0.05 * Float(i))))
+        let frames = (0..<30).map { (i: Int) -> CaptureFrame in
+            let turn: Float = 2 + 0.05 * Float(i)
+            let x: Float = 0.3 * sin(turn), z: Float = 0.3 * cos(turn)
+            let c = FakeHead.lookAt(from: SIMD3<Float>(x, 0, z))
             return frame(i, time: Double(i) * 0.1, cameraInWorld: c, faceInWorld: matrix_identity_float4x4, stored: c)
         }
         XCTAssertNil(try HeadTracking.track(frames: frames, regionMin: SIMD3(repeating: -0.1), regionMax: SIMD3(repeating: 0.1),
@@ -146,9 +187,13 @@ final class WholeHeadTests: XCTestCase {
     func testCropBoxGrowsForBigHairAndIgnoresShouldersAndStrays() {
         let usual = (SIMD3<Float>(-0.12, -0.17, -0.22), SIMD3<Float>(0.12, 0.30, 0.17))
         func ball(_ r: SIMD3<Float>, _ c: SIMD3<Float>) -> [SIMD3<Float>] {
-            (0..<4000).map { i in
-                let y = 1 - 2 * (Float(i) + 0.5) / 4000, a = Float(i) * 2.39996, s = (1 - y * y).squareRoot()
-                return c + r * SIMD3(s * cos(a), y, s * sin(a))
+            (0..<4000).map { (i: Int) -> SIMD3<Float> in
+                let y: Float = 1 - (Float(i) + 0.5) / 2000
+                let a: Float = Float(i) * 2.39996
+                let s: Float = (1 - y * y).squareRoot()
+                let px: Float = s * cos(a), pz: Float = s * sin(a)
+                let p = SIMD3<Float>(px, y, pz)
+                return c + r * p
             }
         }
         let short = CropFitting.fit(ball(SIMD3(0.08, 0.12, 0.1), .zero), usual: usual)
@@ -158,7 +203,9 @@ final class WholeHeadTests: XCTestCase {
         XCTAssertLessThan(afro.0.x, -0.16); XCTAssertGreaterThan(afro.1.x, 0.16)
         XCTAssertEqual(afro.0.y, usual.0.y)
         // Shoulders, and a few strays far out, change nothing.
-        let body = ball(SIMD3(0.08, 0.12, 0.1), .zero) + ball(SIMD3(0.25, 0.1, 0.1), SIMD3(0, -0.3, -0.03)) + [SIMD3(0.21, 0.1, 0), SIMD3(-0.21, 0.1, 0)]
+        var body: [SIMD3<Float>] = ball(SIMD3(0.08, 0.12, 0.1), .zero)
+        body += ball(SIMD3(0.25, 0.1, 0.1), SIMD3(0, -0.3, -0.03))
+        body += [SIMD3<Float>(0.21, 0.1, 0), SIMD3<Float>(-0.21, 0.1, 0)]
         let fit = CropFitting.fit(body, usual: usual)
         XCTAssertEqual(fit.0, usual.0); XCTAssertEqual(fit.1, usual.1)
     }
@@ -169,9 +216,9 @@ final class WholeHeadTests: XCTestCase {
 
     /// Rays from phone positions through the pupil of an eye that looks at each of them.
     private func pupilRays(center c: SIMD3<Float>, radius: Float, from: [SIMD3<Float>]) -> [(origin: SIMD3<Float>, direction: SIMD3<Float>)] {
-        from.map { o in
-            let pupil = c + simd_normalize(o - c) * radius
-            return (o, simd_normalize(pupil - o))
+        from.map { (o: SIMD3<Float>) -> (origin: SIMD3<Float>, direction: SIMD3<Float>) in
+            let pupil: SIMD3<Float> = c + simd_normalize(o - c) * radius
+            return (origin: o, direction: simd_normalize(pupil - o))
         }
     }
 
@@ -201,12 +248,16 @@ final class WholeHeadTests: XCTestCase {
             frames[i].imageFile = "\(i).heic"
             func pixel(_ q: SIMD3<Float>) -> SIMD2<Float> {
                 let c = pose.inverse * SIMD4(q, 1)
-                return SIMD2(f * c.x / -c.z + size.x / 2, f * c.y / c.z + size.y / 2)
+                let x: Float = size.x / 2 - f * c.x / c.z
+                let y: Float = size.y / 2 + f * c.y / c.z
+                return SIMD2<Float>(x, y)
             }
             var o = EyeObservation(frameIndex: i, centers: eyes.map(pixel), openness: closed.contains(i) ? [0.08, 0.08] : [0.3, 0.3], gaze: [0, 0], yaw: turned)
-            o.pupils = eyes.map { e in
-                let ball = e - SIMD3(0, 0, 0.0115)
-                return pixel(ball + simd_normalize((gazeAt[i] ?? p) - ball) * 0.0115)
+            let target: SIMD3<Float> = gazeAt[i] ?? p
+            o.pupils = eyes.map { (e: SIMD3<Float>) -> SIMD2<Float> in
+                let ball: SIMD3<Float> = e - SIMD3<Float>(0, 0, 0.0115)
+                let look: SIMD3<Float> = simd_normalize(target - ball)
+                return pixel(ball + look * 0.0115)
             }
             seen.append(o)
         }
@@ -221,7 +272,10 @@ final class WholeHeadTests: XCTestCase {
 
     /// From below to above, and a little to each side.
     private var sweep: [SIMD3<Float>] {
-        stride(from: Float(-0.2), through: 0.1, by: 0.02).enumerated().map { SIMD3(0.04 * sin(Float($0.offset) * 2), $0.element, 0.33) }
+        stride(from: Float(-0.2), through: 0.1, by: 0.02).enumerated().map { (i: Int, y: Float) -> SIMD3<Float> in
+            let x: Float = 0.04 * sin(Float(i) * 2)
+            return SIMD3<Float>(x, y, 0.33)
+        }
     }
 
     func testEyesArePaintedFromAPhotoTakenStraightAheadWithTheEyesOnTheCamera() {
@@ -239,7 +293,10 @@ final class WholeHeadTests: XCTestCase {
 
     func testWithoutAStraightPhotoTheLeastTurnedOneIsUsed() {
         // Every photo from well below.
-        let low = (0..<12).map { SIMD3<Float>(0.03 * sin(Float($0) * 2), -0.22 + 0.006 * Float($0), 0.3) }
+        let low = (0..<12).map { (i: Int) -> SIMD3<Float> in
+            let x: Float = 0.03 * sin(Float(i) * 2), y: Float = -0.22 + 0.006 * Float(i)
+            return SIMD3<Float>(x, y, 0.3)
+        }
         let regions = locate(phones: low)
         XCTAssertEqual(regions.count, 2, "still better than blending blinks and turned eyes")
         XCTAssertGreaterThanOrEqual(regions.first?.referenceFrame ?? 0, 8)
@@ -258,7 +315,9 @@ final class WholeHeadTests: XCTestCase {
         var m = ScanMesh()
         let n = 60
         for y in 0...n { for x in 0...n {
-            m.positions.append(SIMD3((Float(x) / Float(n) - 0.5) * 0.2, (Float(y) / Float(n) - 0.5) * 0.15, -0.3))
+            let px: Float = (Float(x) / Float(n) - 0.5) * 0.2
+            let py: Float = (Float(y) / Float(n) - 0.5) * 0.15
+            m.positions.append(SIMD3<Float>(px, py, -0.3))
             m.normals.append(SIMD3(0, 0, 1)); m.colors.append(color)
         } }
         for y in 0..<n { for x in 0..<n {
@@ -276,9 +335,10 @@ final class WholeHeadTests: XCTestCase {
             let w = 480, h = 360
             var px = [UInt8](repeating: 255, count: w * h * 4)
             func photo(_ x: Int, _ y: Int) -> SIMD3<Float> {
-                let light = 0.75 + 0.45 * Float(x) / Float(w)            // tone drifts across the photo
+                let light: Float = 0.75 + 0.45 * Float(x) / Float(w)     // tone drifts across the photo
                 let pore: Float = (x / 3 + y / 3) % 2 == 0 ? 1.06 : 0.94  // detail
-                return simd_min(skin * light * pore, SIMD3(repeating: 250))
+                let c: SIMD3<Float> = skin * (light * pore)
+                return simd_min(c, SIMD3<Float>(repeating: 250))
             }
             for y in 0..<h { for x in 0..<w { let c = photo(x, y); for j in 0..<3 { px[4 * (y * w + x) + j] = UInt8(c[j]) } } }
             let image = RGBAImage(width: w, height: h, pixels: px)
@@ -289,8 +349,16 @@ final class WholeHeadTests: XCTestCase {
                                                  cameraToWorld: matrix_identity_float4x4, distortion: nil)
             let map = try XCTUnwrap(TextureBaker.gainMap(mesh: mesh, image: image, imageIntrinsics: k, depth: depth, depthIntrinsics: dk,
                                                          cameraToWorld: matrix_identity_float4x4, distortion: nil, global: gain))
-            func corrected(_ x: Int, _ y: Int) -> Float { photo(x, y).x * map.gains[(y * map.height / h) * map.width + x * map.width / w].x }
-            func patch(_ x0: Int) -> Float { (0..<24).flatMap { x in (0..<24).map { corrected(x0 + x, 160 + $0) } }.reduce(0, +) / 576 }
+            func corrected(_ x: Int, _ y: Int) -> Float {
+                let row: Int = y * map.height / h, column: Int = x * map.width / w
+                let g: SIMD3<Float> = map.gains[row * map.width + column]
+                return photo(x, y).x * g.x
+            }
+            func patch(_ x0: Int) -> Float {
+                var sum: Float = 0
+                for x in 0..<24 { for y in 0..<24 { sum += corrected(x0 + x, 160 + y) } }
+                return sum / 576
+            }
             for x0 in [110, 230, 340] { XCTAssertEqual(patch(x0) / skin.x, 1, accuracy: 0.06, "skin \(skin.x) at \(x0)") }
             XCTAssertEqual(corrected(240, 180) / corrected(243, 180), photo(240, 180).x / photo(243, 180).x, accuracy: 0.03)
         }
@@ -306,11 +374,16 @@ final class WholeHeadTests: XCTestCase {
         var near = [Float](repeating: 0.3, count: 19200)
         for y in 0..<120 { for x in 0..<80 { near[y * 160 + x] = 0.2 } }
         var bleeding = solid([200, 150, 120, 255])
-        for y in 0..<120 { for x in 0..<83 { bleeding.pixels.replaceSubrange(4 * (y * 160 + x)..<4 * (y * 160 + x) + 3, with: [10, 200, 10]) } }
+        for y in 0..<120 { for x in 0..<83 {
+            let i: Int = 4 * (y * 160 + x)
+            bleeding.pixels[i] = 10; bleeding.pixels[i + 1] = 200; bleeding.pixels[i + 2] = 10
+        } }
         let clear = DepthFrame(width: 160, height: 120, depth: [Float](repeating: 0.3, count: 19200), confidence: [UInt8](repeating: 2, count: 19200))
         var acc = ColorAccumulator(vertexCount: mesh.vertexCount)
         var painted = mesh
-        for (image, depth, quality) in [(bleeding, DepthFrame(width: 160, height: 120, depth: near, confidence: clear.confidence), Float(1)), (solid([200, 150, 120, 255]), clear, 0.3)] {
+        let covered = DepthFrame(width: 160, height: 120, depth: near, confidence: clear.confidence)
+        let views: [(RGBAImage, DepthFrame, Float)] = [(bleeding, covered, 1), (solid([200, 150, 120, 255]), clear, 0.3)]
+        for (image, depth, quality) in views {
             acc.add(mesh: mesh, image: image, imageIntrinsics: k, depth: depth, depthIntrinsics: k,
                     cameraToWorld: matrix_identity_float4x4, quality: quality)
         }
@@ -331,8 +404,11 @@ final class WholeHeadTests: XCTestCase {
         let atlas = TextureAtlas.unwrap(mesh, size: 256)
         let covered = Set(TextureAtlas.rasterize(atlas.mesh, size: 256).index)
         for t in 0..<atlas.mesh.triangleCount {
-            let uv = (0..<3).reduce(SIMD2<Float>.zero) { $0 + atlas.mesh.uvs[Int(atlas.mesh.indices[3 * t + $1])] } / 3 * 256
-            XCTAssertTrue(covered.contains(UInt32(Int(uv.y) * 256 + Int(uv.x))), "triangle \(t) samples an unpainted texel")
+            var uv = SIMD2<Float>.zero
+            for j in 0..<3 { uv += atlas.mesh.uvs[Int(atlas.mesh.indices[3 * t + j])] }
+            uv *= 256 / 3
+            let texel: Int = Int(uv.y) * 256 + Int(uv.x)
+            XCTAssertTrue(covered.contains(UInt32(texel)), "triangle \(t) samples an unpainted texel")
         }
     }
     #endif
