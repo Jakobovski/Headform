@@ -25,6 +25,9 @@ OPTIONS
   --keep-all         keep every piece, not just the scanned object
   --no-color         skip projecting photo colors
   --no-align         use recorded poses as-is (skip ICP alignment)
+  --no-fill          leave holes open (face scans fill small holes on the face,
+                     whole-head scans close every hole, by default)
+  --fill-holes face|head  use those hole-filling rules whatever the scan mode
   --texture          bake a photo texture (UV map) instead of only vertex colors
   --texture-size N   texture size in pixels per side (default 4096; implies --texture)
   --distortion-from R rectify depth with the lens distortion table of recording R
@@ -73,6 +76,11 @@ while i < args.count {
     case "--no-color": options.colorize = false
     case "--no-align": options.refinePoses = false
     case "--keep-shoulders": options.keepShoulders = true
+    case "--no-fill": options.fillHoles = false
+    case "--fill-holes":
+        // face | head: force the face or whole-head hole-filling rules.
+        let v = value()
+        options.holeFilling = v == "head" ? .wholeHead : .face
     case "--texture": options.textureSize = options.textureSize ?? 4096
     case "--texture-size": options.textureSize = Int(value()) ?? 4096
     case "--distortion-from":
@@ -219,6 +227,25 @@ case "render":
     #else
     fail("render needs macOS")
     #endif
+
+case "holes":
+    // Lists the boundary loops (holes) of a mesh: rim length and center.
+    guard let path = positional.first else { fail("holes needs a .ply file") }
+    do {
+        var mesh = try MeshImporter.readPLY(url(path))
+        print("cut \(HoleFilling.removeNonManifoldEdges(&mesh)) non-manifold triangles")
+        let loops = HoleFilling.boundaryLoops(mesh)
+        let rows = loops.map { loop -> (Float, SIMD3<Float>, Int) in
+            let c = loop.reduce(SIMD3<Float>.zero) { $0 + mesh.positions[Int($1)] } / Float(loop.count)
+            return (HoleFilling.perimeter(loop, mesh.positions) * 1000, c, loop.count)
+        }.sorted { $0.0 > $1.0 }
+        var directed = Set<UInt64>()
+        for t in stride(from: 0, to: mesh.indices.count, by: 3) { for k in 0..<3 {
+            directed.insert(UInt64(mesh.indices[t + k]) << 32 | UInt64(mesh.indices[t + (k + 1) % 3])) } }
+        let boundaryEdges = directed.filter { !directed.contains(($0 & 0xffff_ffff) << 32 | $0 >> 32) }.count
+        print("\(loops.count) boundary loops, \(loops.reduce(0) { $0 + $1.count }) of \(boundaryEdges) boundary edges in loops, watertight \(mesh.isWatertight)")
+        for r in rows { print(String(format: "%8.1f mm  %5d edges  center %6.1f %6.1f %6.1f mm", r.0, r.2, r.1.x * 1000, r.1.y * 1000, r.1.z * 1000)) }
+    } catch { fail("\(error)") }
 
 case "info":
     guard let path = positional.first else { fail("info needs a recording folder") }

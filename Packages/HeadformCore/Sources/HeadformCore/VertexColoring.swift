@@ -107,6 +107,9 @@ public struct ColorAccumulator {
     }
 
     /// Writes blended colors; vertices no view saw keep their color.
+    /// Whether any photo saw vertex `v`.
+    public func isObserved(_ v: Int) -> Bool { v < weights.count && weights[v] > 0 }
+
     public func apply(to mesh: inout ScanMesh) {
         if mesh.colors.count != mesh.vertexCount {
             mesh.colors = Array(repeating: SIMD3(200, 200, 200), count: mesh.vertexCount)

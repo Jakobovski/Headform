@@ -33,6 +33,10 @@ public struct ReconstructionOptions: Sendable {
     /// Bake a photo texture of this size (texels per side) on top of the
     /// vertex colors; nil: vertex colors only.
     public var textureSize: Int?
+    /// Close holes after meshing (set by the face/head presets); nil: leave them.
+    public var holeFilling: HoleFilling.Options?
+    /// Overrides the preset's hole filling: false never fills.
+    public var fillHoles: Bool?
     public var texture = TextureBaker.Settings()
     /// Re-align every depth frame to the model (ICP) before fusing, and skip
     /// frames that don't fit. nil: on for face and head scans.
@@ -98,6 +102,7 @@ public struct ReconstructionOptions: Sendable {
         // +z out of the face. Keep head and neck, drop shoulders and room.
         cropMin = SIMD3(-0.12, -0.17, fullHead ? -0.18 : -0.13)
         cropMax = SIMD3(0.12, 0.17, 0.17)
+        if holeFilling == nil { holeFilling = fullHead ? .wholeHead : .face }
         // Align on the head alone: the neck and shoulders don't turn with it.
         refinement.regionMin = SIMD3(-0.12, -0.12, fullHead ? -0.18 : -0.13)
         refinement.regionMax = SIMD3(0.12, 0.17, 0.17)
@@ -148,6 +153,8 @@ public struct ReconstructionReport: Codable, Sendable {
     /// were aligned to the model and used (nil when there were none).
     public var untrackedFrameCount: Int? = nil
     public var recoveredFrameCount: Int? = nil
+    /// Hole filling: counts before and after, vertices added.
+    public var holes: HoleFilling.Report? = nil
     /// Baked texture: texels per side, chart count, texel size on the surface (mm).
     public var textureSize: Int? = nil
     public var textureCharts: Int? = nil
@@ -403,6 +410,16 @@ public enum Reconstruction {
             mesh.recomputeNormals()
         }
         guard mesh.triangleCount > 0 else { throw CaptureError.noGeometry }
+        var holeReport: HoleFilling.Report?
+        var filledVertices: [Int] = []
+        if options.fillHoles != false, let fill = options.holeFilling {
+            progress("Filling holes", 0)
+            timed("holes") {
+                let result = HoleFilling.fill(&mesh, options: fill)
+                holeReport = result.report
+                filledVertices = result.added
+            }
+        }
 
         // Keyframes whose frame was rejected by alignment would paint the wrong colors.
         let keyframes = manifest.frames.filter { $0.imageFile != nil && (refinedCount == nil || refinedPose[$0.index] != nil) }
@@ -427,6 +444,9 @@ public enum Reconstruction {
                     progress("Coloring", Double(i + 1) / Double(keyframes.count))
                 }
                 acc.apply(to: &mesh)
+                // Patched holes no photo saw take their color from the rim.
+                let unseen = filledVertices.filter { !acc.isObserved($0) }
+                if !unseen.isEmpty { HoleFilling.diffuseColors(&mesh, into: unseen) }
             }
         }
         #if canImport(Metal)
@@ -503,6 +523,7 @@ public enum Reconstruction {
             alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings,
             untrackedFrameCount: untrackedCount > 0 ? untrackedCount : nil,
             recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil,
+            holes: holeReport,
             textureSize: textureInfo?.size, textureCharts: textureInfo?.charts, texelSizeMM: textureInfo?.texelMM)
         if let path = env["HEADFORM_DUMP_POSES"] {
             var out: [String: [Float]] = [:]
