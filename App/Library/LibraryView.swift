@@ -6,6 +6,8 @@ struct LibraryView: View {
     @State private var scan: ScanChoice?
     @State private var feedback = false
     @State private var path: [RecordingSummary] = []
+    /// Recordings that have a 3D model, refreshed whenever the list shows.
+    @State private var built: Set<URL> = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -16,10 +18,10 @@ struct LibraryView: View {
                             HStack {
                                 Text(recording.label).font(.headline)
                             }
-                            Label(recording.hasReconstruction ? "3D model ready" : "Not built yet",
-                                  systemImage: recording.hasReconstruction ? "cube.fill" : "hourglass")
+                            Label(built.contains(recording.url) ? "3D model ready" : "Not built yet",
+                                  systemImage: built.contains(recording.url) ? "cube.fill" : "hourglass")
                                 .font(.caption)
-                                .foregroundStyle(recording.hasReconstruction ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(built.contains(recording.url) ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                             Text("\(recording.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(recording.photoCount) photos · \(recording.frameCount) depth frames")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -84,6 +86,7 @@ struct LibraryView: View {
                 }
             }
             .onAppear(perform: reload)
+            .onChange(of: path) { reload() }
             .refreshable { reload() }
         }
     }
@@ -99,5 +102,6 @@ struct LibraryView: View {
 
     private func reload() {
         recordings = RecordingStore.list()
+        built = Set(recordings.filter(\.hasReconstruction).map(\.url))
     }
 }
