@@ -14,7 +14,7 @@ final class ReconstructionJob: ObservableObject {
     func loadExisting(_ recording: RecordingSummary) {
         let folder = recording.reconstructionFolder
         guard recording.hasReconstruction, mesh == nil else { return }
-        files = ["model.usdz", "model.ply", "model.obj", "model.stl"]
+        files = ["model.usdz", "model.glb", "model.ply", "model.obj", "model.stl"]
             .map { folder.appendingPathComponent($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         Task.detached(priority: .userInitiated) {
@@ -103,12 +103,7 @@ struct RecordingDetailView: View {
             }
 
             if !job.files.isEmpty {
-                Section("Export") {
-                    ShareLink(items: job.files) { Label("Share all formats", systemImage: "square.and.arrow.up.on.square") }
-                    ForEach(job.files, id: \.self) { url in
-                        ShareLink(item: url) { Label(url.lastPathComponent, systemImage: "square.and.arrow.up") }
-                    }
-                }
+                ExportSection(name: recording.label, files: job.files)
             }
 
             Section("Recording") {
@@ -123,6 +118,11 @@ struct RecordingDetailView: View {
         }
         .navigationTitle(recording.label)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let usdz = job.files.first(where: { $0.pathExtension == "usdz" }) ?? job.files.first {
+                ShareLink(item: usdz, preview: SharePreview(recording.label, image: Image(systemName: "cube.transparent")))
+            }
+        }
         .onAppear { job.loadExisting(recording) }
     }
 }

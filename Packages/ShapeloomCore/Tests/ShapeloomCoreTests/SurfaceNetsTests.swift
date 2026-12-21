@@ -152,6 +152,15 @@ final class ExportTests: XCTestCase {
         try MeshExporter.writeOBJ(mesh, to: obj)
         let text = try String(contentsOf: obj, encoding: .utf8)
         XCTAssertEqual(text.components(separatedBy: "\nf ").count - 1, mesh.triangleCount)
+
+        let glb = try MeshExporter.makeGLB(mesh)
+        XCTAssertEqual(glb.count % 4, 0)
+        XCTAssertEqual(glb.prefix(4), Data("glTF".utf8))
+        let total = glb.withUnsafeBytes { $0.load(fromByteOffset: 8, as: UInt32.self) }
+        XCTAssertEqual(Int(total), glb.count)
+        let jsonLength = Int(glb.withUnsafeBytes { $0.load(fromByteOffset: 12, as: UInt32.self) })
+        let json = try JSONSerialization.jsonObject(with: glb.subdata(in: 20..<(20 + jsonLength))) as! [String: Any]
+        XCTAssertEqual((json["accessors"] as! [[String: Any]]).count, mesh.colors.isEmpty ? 3 : 4)
     }
 
     func testManifestRoundTrip() throws {

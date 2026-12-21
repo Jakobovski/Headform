@@ -221,6 +221,8 @@ public enum Reconstruction {
         try MeshExporter.writeOBJ(mesh, to: obj); urls.append(obj)
         let stl = folder.appendingPathComponent("\(baseName).stl")
         try MeshExporter.writeSTL(mesh, to: stl); urls.append(stl)
+        let glb = folder.appendingPathComponent("\(baseName).glb")
+        try MeshExporter.writeGLB(mesh, to: glb); urls.append(glb)
         #if canImport(ModelIO)
         let usdz = folder.appendingPathComponent("\(baseName).usdz")
         if (try? MeshExporter.writeUSDZ(mesh, to: usdz)) != nil { urls.append(usdz) }
