@@ -29,8 +29,8 @@ OPTIONS
                      whole-head scans close every hole, by default)
   --fill-holes face|head  use those hole-filling rules whatever the scan mode
   --no-eye-regions   blend every photo on the eyes too (no single-photo eye regions)
-  --texture          bake a photo texture (UV map) instead of only vertex colors
-  --texture-size N   texture size in pixels per side (default 4096; implies --texture)
+  --no-texture       vertex colors only, no photo texture (faster, for quick checks)
+  --texture-size N   photo texture size in pixels per side (default 4096)
   --distortion-from R rectify depth with the lens distortion table of recording R
                      (same phone), for recordings made before it was saved
 
@@ -57,6 +57,7 @@ var useTexture = true
 var view: (center: SIMD3<Float>, radius: Float, yaw: [Float], pitch: Float)?
 var renderSize = 768
 var options = ReconstructionOptions()
+options.textureSize = 4096   // same as the app
 var i = 0
 func value() -> String {
     i += 1
@@ -83,7 +84,8 @@ while i < args.count {
         // face | head: force the face or whole-head hole-filling rules.
         let v = value()
         options.holeFilling = v == "head" ? .wholeHead : .face
-    case "--texture": options.textureSize = options.textureSize ?? 4096
+    case "--texture": break   // the default now; accepted for older scripts
+    case "--no-texture": options.textureSize = nil
     case "--texture-size": options.textureSize = Int(value()) ?? 4096
     case "--distortion-from":
         let path = (value() as NSString).expandingTildeInPath
