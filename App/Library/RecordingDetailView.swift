@@ -1,5 +1,6 @@
 import ShapeloomCore
 import SwiftUI
+import UIKit
 
 @MainActor
 final class ReconstructionJob: ObservableObject {
@@ -9,6 +10,7 @@ final class ReconstructionJob: ObservableObject {
     @Published var stage: String?
     @Published var fraction: Double = 0
     @Published var errorMessage: String?
+    @Published var startedAt: Date?
     var isRunning: Bool { stage != nil }
 
     func loadExisting(_ recording: RecordingSummary) {
@@ -26,6 +28,9 @@ final class ReconstructionJob: ObservableObject {
     func run(_ recording: RecordingSummary) {
         guard !isRunning else { return }
         stage = "Starting"
+        startedAt = Date()
+        let started = Date()
+        UIApplication.shared.isIdleTimerDisabled = true
         fraction = 0
         errorMessage = nil
         var options = ReconstructionOptions()
@@ -45,7 +50,9 @@ final class ReconstructionJob: ObservableObject {
             do {
                 let (mesh, report) = try Reconstruction.run(recording: recording.url, options: options, progress: progress)
                 let files = try Reconstruction.export(mesh, report: report, to: recording.reconstructionFolder)
+                BuildTime.record(seconds: Date().timeIntervalSince(started), for: recording)
                 await MainActor.run {
+                    UIApplication.shared.isIdleTimerDisabled = false
                     self?.mesh = mesh
                     self?.report = report
                     self?.files = files
@@ -53,6 +60,7 @@ final class ReconstructionJob: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
+                    UIApplication.shared.isIdleTimerDisabled = false
                     self?.errorMessage = "\(error)"
                     self?.stage = nil
                 }
@@ -61,9 +69,70 @@ final class ReconstructionJob: ObservableObject {
     }
 }
 
+/// Rough build-time estimates, corrected by how long builds really took on
+/// this phone.
+enum BuildTime {
+    private static func isHead(_ recording: RecordingSummary) -> Bool {
+        (recording.captureMode ?? "").lowercased().contains("head")
+    }
+
+    private static func key(_ recording: RecordingSummary) -> String {
+        "buildSecondsPerFrame." + (isHead(recording) ? "head" : "other")
+    }
+
+    static func estimate(for recording: RecordingSummary) -> TimeInterval {
+        let measured = UserDefaults.standard.double(forKey: key(recording))
+        let perFrame = measured > 0 ? measured : (isHead(recording) ? 0.4 : 0.2)
+        return 15 + perFrame * Double(recording.frameCount)
+    }
+
+    static func record(seconds: TimeInterval, for recording: RecordingSummary) {
+        guard recording.frameCount > 0 else { return }
+        UserDefaults.standard.set(max(seconds - 15, 1) / Double(recording.frameCount), forKey: key(recording))
+    }
+
+    static func describe(_ seconds: TimeInterval) -> String {
+        if seconds < 50 { return "less than a minute" }
+        let minutes = Int((seconds / 60).rounded())
+        return minutes <= 1 ? "about a minute" : "about \(minutes) minutes"
+    }
+}
+
+private struct FullScreenModel: View {
+    let mesh: ScanMesh
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        MeshPreview(mesh: mesh)
+            .ignoresSafeArea()
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .accessibilityLabel("Close")
+                .padding()
+            }
+    }
+}
+
 struct RecordingDetailView: View {
     let recording: RecordingSummary
+
+    private func remainingText(at date: Date) -> String {
+        guard let started = job.startedAt else { return "" }
+        let elapsed = date.timeIntervalSince(started)
+        var total = BuildTime.estimate(for: recording)
+        // Once there is real progress, trust it more than the guess.
+        if job.fraction > 0.15, elapsed > 5 { total = elapsed / job.fraction }
+        let left = total - elapsed
+        return left < 10 ? "Almost done" : "\(BuildTime.describe(left).capitalizedFirst) left"
+    }
     @StateObject private var job = ReconstructionJob()
+    @State private var fullScreen = false
 
     var body: some View {
         List {
@@ -72,6 +141,18 @@ struct RecordingDetailView: View {
                     MeshPreview(mesh: mesh)
                         .frame(height: 340)
                         .listRowInsets(EdgeInsets())
+                        .overlay(alignment: .bottomTrailing) {
+                            Button {
+                                fullScreen = true
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .padding(10)
+                                    .background(.thinMaterial, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("View full screen")
+                            .padding(10)
+                        }
                 }
             }
 
@@ -80,15 +161,23 @@ struct RecordingDetailView: View {
                     VStack(alignment: .leading) {
                         Text(stage).font(.subheadline)
                         ProgressView(value: job.fraction)
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(remainingText(at: context.date))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } else {
-                    Button(job.mesh == nil ? "Reconstruct" : "Reconstruct again") { job.run(recording) }
+                    Button(job.mesh == nil ? "Build 3D model" : "Build again") { job.run(recording) }
+                    Text("Takes \(BuildTime.describe(BuildTime.estimate(for: recording))) on this phone.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 if let error = job.errorMessage {
                     Text(error).foregroundStyle(.red).font(.caption)
                 }
             } footer: {
-                Text("Fuses every depth frame on the GPU into a fine volume, builds a mesh, cleans it up and colors it from the sharpest photos. This can take a minute or two.")
+                Text("Fuses every depth frame on the GPU into a fine volume, builds a mesh, cleans it up and colors it from the sharpest photos. Keep the app open while it works.")
             }
 
             if let report = job.report {
@@ -127,5 +216,12 @@ struct RecordingDetailView: View {
             }
         }
         .onAppear { job.loadExisting(recording) }
+        .fullScreenCover(isPresented: $fullScreen) {
+            if let mesh = job.mesh { FullScreenModel(mesh: mesh) }
+        }
     }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

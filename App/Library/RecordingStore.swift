@@ -11,6 +11,7 @@ struct RecordingSummary: Identifiable, Hashable {
     let frameCount: Int
     let photoCount: Int
     let referenceMM: [Float]?
+    var captureMode: String? = nil
 
     var id: URL { url }
     var reconstructionFolder: URL { url.appendingPathComponent("reconstruction") }
@@ -48,7 +49,7 @@ enum RecordingStore {
             return RecordingSummary(url: url, label: m.label.isEmpty ? "Untitled" : m.label,
                                     createdAt: m.createdAt, frameCount: m.frames.count,
                                     photoCount: m.frames.filter { $0.imageFile != nil }.count,
-                                    referenceMM: m.referenceDimensionsMM)
+                                    referenceMM: m.referenceDimensionsMM, captureMode: m.captureMode)
         }
         .sorted { $0.createdAt > $1.createdAt }
     }

@@ -5,19 +5,21 @@ struct LibraryView: View {
     @State private var choosing = false
     @State private var scan: ScanChoice?
     @State private var feedback = false
+    @State private var path: [RecordingSummary] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 ForEach(recordings) { recording in
                     NavigationLink(value: recording) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text(recording.label).font(.headline)
-                                if recording.hasReconstruction {
-                                    Image(systemName: "cube.fill").foregroundStyle(.tint).font(.caption)
-                                }
                             }
+                            Label(recording.hasReconstruction ? "3D model ready" : "Not built yet",
+                                  systemImage: recording.hasReconstruction ? "cube.fill" : "hourglass")
+                                .font(.caption)
+                                .foregroundStyle(recording.hasReconstruction ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                             Text("\(recording.createdAt.formatted(date: .abbreviated, time: .shortened)) · \(recording.photoCount) photos · \(recording.frameCount) depth frames")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -73,7 +75,7 @@ struct LibraryView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { scan = choice }
                 }
             }
-            .fullScreenCover(item: $scan, onDismiss: reload) { choice in
+            .fullScreenCover(item: $scan, onDismiss: openNewRecording) { choice in
                 switch choice {
                 case .face: CaptureView(mode: .face)
                 case .fullHead: CaptureView(mode: .fullHead)
@@ -83,6 +85,15 @@ struct LibraryView: View {
             }
             .onAppear(perform: reload)
             .refreshable { reload() }
+        }
+    }
+
+    /// After a scan, go straight to the new recording so it can be built.
+    private func openNewRecording() {
+        let known = Set(recordings.map(\.url))
+        reload()
+        if let new = recordings.first(where: { !known.contains($0.url) }) {
+            path = [new]
         }
     }
 
