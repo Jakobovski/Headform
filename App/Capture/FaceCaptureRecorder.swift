@@ -137,12 +137,19 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Object mode: world-space point at the center of the screen when recording started.
     private var objectCenter: SIMD3<Float>?
+    /// TrueDepth frames arrive at ~15 Hz while ARKit frames arrive at 60 Hz,
+    /// so most frames carry no depth. Hold the last reading briefly so the
+    /// "object found" state doesn't flicker.
+    private var lastObjectDepth: (value: Float, time: TimeInterval)?
+    private static let depthHoldSeconds: TimeInterval = 0.75
 
     func start(label: String, notes: String?, referenceMM: [Float]?) throws {
         guard let frame = session?.currentFrame else { throw RecorderError.noFace }
         if mode == .object {
             guard case .normal = frame.camera.trackingState,
-                  let d = frame.capturedDepthData.flatMap({ Self.centerDepth($0) }) else { throw RecorderError.noObject }
+                  let d = frame.capturedDepthData.flatMap({ Self.centerDepth($0) })
+                    ?? lastObjectDepth.flatMap({ frame.timestamp - $0.time < 2 ? $0.value : nil })
+            else { throw RecorderError.noObject }
             // The object's center sits a little behind the surface we aim at.
             let p = frame.camera.transform * SIMD4<Float>(0, 0, -(d + 0.03), 1)
             objectCenter = SIMD3(p.x, p.y, p.z)
@@ -272,7 +279,19 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             setGuidance("Move slowly so tracking can catch up")
             return
         }
-        let d = frame.capturedDepthData.flatMap { Self.centerDepth($0) }
+        var d: Float?
+        if let depth = frame.capturedDepthData {
+            if let measured = Self.centerDepth(depth) {
+                lastObjectDepth = (measured, frame.timestamp)
+                d = measured
+            } else if let last = lastObjectDepth, frame.timestamp - last.time < Self.depthHoldSeconds {
+                d = last.value   // one empty reading isn't enough to say the object is gone
+            } else {
+                lastObjectDepth = nil
+            }
+        } else if let last = lastObjectDepth, frame.timestamp - last.time < Self.depthHoldSeconds {
+            d = last.value
+        }
         if let d, distance.map({ abs($0 - d) > 0.005 }) ?? true { distance = d }
         if (d != nil) != faceVisible { faceVisible = d != nil }
 

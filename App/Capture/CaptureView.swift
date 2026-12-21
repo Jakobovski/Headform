@@ -35,6 +35,7 @@ struct CaptureView: View {
     @State private var notes = ""
     @State private var errorMessage: String?
     @State private var saving = false
+    @State private var showHelp = false
     @FocusState private var editing: Bool
     @AppStorage("voiceGuidance") private var voiceOn = true
     @StateObject private var voice = VoiceGuide()
@@ -149,29 +150,48 @@ struct CaptureView: View {
 
     private var setupCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Name (for the dataset)", text: $label)
-                .textFieldStyle(.roundedBorder)
-                .focused($editing)
-            TextField("Notes (optional)", text: $notes)
-                .textFieldStyle(.roundedBorder)
-                .focused($editing)
             Text(recorder.guidance)
-                .font(.headline)
-            Text(recorder.mode == .object
-                 ? "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 20 to 40 cm (8 to 16 in) away. Tap record, then slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
-                 : recorder.mode == .face
-                 ? "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Shapeloom tells you out loud what to do next."
-                 : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm (1 ft): to your left ear, behind your head, to your right ear, then above. Go around twice. You won't see the screen, so listen for the voice.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if voiceOn && !voice.hasHighQualityVoice {
-                Text("For a more natural voice, download a free Premium voice in Settings › Accessibility › Spoken Content › Voices › English.")
-                    .font(.caption2)
+                .font(.subheadline.weight(.semibold))
+            HStack {
+                TextField("Name (optional)", text: $label)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($editing)
+                Button {
+                    withAnimation { showHelp.toggle() }
+                } label: {
+                    Image(systemName: showHelp ? "questionmark.circle.fill" : "questionmark.circle")
+                        .font(.title3)
+                }
+                .accessibilityLabel(showHelp ? "Hide how to scan" : "How to scan")
+            }
+            if showHelp {
+                Text(helpText)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                TextField("Notes (optional)", text: $notes)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($editing)
+                if voiceOn && !voice.hasHighQualityVoice {
+                    Text("For a more natural voice, download a free Premium voice in Settings › Accessibility › Spoken Content › Voices › English.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
-        .padding()
+        .padding(12)
+        .frame(maxWidth: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var helpText: String {
+        switch recorder.mode {
+        case .object:
+            return "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 20 to 40 cm (8 to 16 in) away. Tap record, then slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
+        case .face:
+            return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Shapeloom tells you out loud what to do next."
+        case .fullHead:
+            return "Sit down and keep your head as still as you comfortably can. Look straight at the phone for a second, tap record, then slowly move the phone around your head at about 30 cm (1 ft): to your left ear, behind your head, to your right ear, then above. Go around twice. Listen for the voice."
+        }
     }
 
     private var bottomBar: some View {
@@ -188,24 +208,26 @@ struct CaptureView: View {
 
             Button(action: toggleRecording) {
                 ZStack {
-                    Circle().stroke(.white, lineWidth: 4).frame(width: 76, height: 76)
+                    Circle().stroke(.white, lineWidth: 3).frame(width: 64, height: 64)
                     if recorder.isRecording {
-                        RoundedRectangle(cornerRadius: 6).fill(.red).frame(width: 30, height: 30)
+                        RoundedRectangle(cornerRadius: 5).fill(.red).frame(width: 26, height: 26)
                     } else {
-                        Circle().fill(.red).frame(width: 62, height: 62)
+                        Circle().fill(.red).frame(width: 52, height: 52)
                     }
                 }
             }
-            .disabled(saving || (!recorder.isRecording && !recorder.faceVisible))
+            // Object mode: always tappable; start() explains if nothing is in range.
+            .disabled(saving || (!recorder.isRecording && recorder.mode != .object && !recorder.faceVisible))
+            .opacity(!recorder.isRecording && !recorder.faceVisible ? 0.6 : 1)
 
             Group {
                 if saving { ProgressView().tint(.white) } else { Color.clear }
             }
             .frame(maxWidth: .infinity)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .padding(.horizontal)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .background(.ultraThinMaterial.opacity(recorder.isRecording || saving ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func toggleRecording() {
@@ -219,7 +241,8 @@ struct CaptureView: View {
             }
         } else {
             do {
-                try recorder.start(label: label.trimmingCharacters(in: .whitespaces),
+                let name = label.trimmingCharacters(in: .whitespaces)
+                try recorder.start(label: name.isEmpty ? recorder.mode.title : name,
                                    notes: notes.isEmpty ? nil : notes, referenceMM: nil)
             } catch {
                 errorMessage = error.localizedDescription
