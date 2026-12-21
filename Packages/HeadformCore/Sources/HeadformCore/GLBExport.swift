@@ -16,7 +16,7 @@ extension MeshExporter {
         let hasUVs = mesh.uvs.count == n
         var textureData: Data?
         #if canImport(ImageIO)
-        if hasUVs { textureData = mesh.texture?.encoded(jpegQuality: 0.9) }
+        if hasUVs { textureData = mesh.texture?.encoded(jpegQuality: 0.85) }
         #endif
         // glTF multiplies vertex colors into the texture, so a textured mesh has none.
         let hasColors = mesh.colors.count == n && textureData == nil

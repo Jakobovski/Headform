@@ -57,17 +57,21 @@ final class ReconstructionJob: ObservableObject {
         if detailed { options.textureSize = 4096 }
         Task.detached(priority: .userInitiated) { [weak self, options] in
             var lastPercent = -1
+            // One fraction for the whole build, moving at an even pace.
+            var overall = BuildProgress(detailed: detailed)
             let progress: Reconstruction.Progress = { stage, fraction in
-                let percent = Int(fraction * 100)
+                let total = overall.update(stage: stage, fraction: fraction)
+                let percent = Int(total * 100)
                 guard percent != lastPercent else { return }
                 lastPercent = percent
                 Task { @MainActor in
                     self?.stage = stage
-                    self?.fraction = fraction
+                    self?.fraction = total
                 }
             }
             do {
                 let (mesh, report) = try Reconstruction.run(recording: recording.url, options: options, progress: progress)
+                progress("Saving", 0)
                 let files = try Reconstruction.export(mesh, report: report, to: recording.reconstructionFolder)
                 BuildTime.record(seconds: Date().timeIntervalSince(started), for: recording, detailed: detailed)
                 let scene = MeshPreview.makeScene(mesh)
@@ -90,35 +94,37 @@ final class ReconstructionJob: ObservableObject {
     }
 }
 
-/// Rough build-time estimates, corrected by how long builds really took on
-/// this phone.
+/// Build-time estimates from stage timings measured on the phone
+/// (BuildEstimate), scaled by how this phone's own builds compared.
 enum BuildTime {
     private static func isHead(_ recording: RecordingSummary) -> Bool {
         (recording.captureMode ?? "").lowercased().contains("head")
     }
 
-    private static func key(_ recording: RecordingSummary, detailed: Bool) -> String {
-        "buildSecondsPerFrame." + (isHead(recording) ? "head" : "other") + (detailed ? ".detailed" : "")
+    private static func key(detailed: Bool) -> String {
+        "buildTimeCorrection." + (detailed ? "detailed" : "fast")
+    }
+
+    private static func model(_ recording: RecordingSummary, detailed: Bool) -> TimeInterval {
+        BuildEstimate.seconds(frameCount: recording.frameCount, photoCount: recording.photoCount,
+                              detailed: detailed, wholeHead: isHead(recording))
     }
 
     static func estimate(for recording: RecordingSummary, detailed: Bool = false) -> TimeInterval {
-        let measured = UserDefaults.standard.double(forKey: key(recording, detailed: detailed))
-        if measured > 0 { return 15 + measured * Double(recording.frameCount) }
-        // No detailed build timed yet: the fast build plus the texture (about 20 s).
-        if detailed { return estimate(for: recording) + 20 }
-        return 15 + (isHead(recording) ? 0.4 : 0.2) * Double(recording.frameCount)
+        let correction = UserDefaults.standard.double(forKey: key(detailed: detailed))
+        return model(recording, detailed: detailed) * (correction > 0 ? correction : 1)
     }
 
     static func record(seconds: TimeInterval, for recording: RecordingSummary, detailed: Bool = false) {
-        guard recording.frameCount > 0 else { return }
-        UserDefaults.standard.set(max(seconds - 15, 1) / Double(recording.frameCount), forKey: key(recording, detailed: detailed))
+        let predicted = model(recording, detailed: detailed)
+        guard predicted > 0, seconds > 1 else { return }
+        // Average with what was learned before; ignore wild outliers.
+        let ratio = min(max(seconds / predicted, 0.5), 2)
+        let old = UserDefaults.standard.double(forKey: key(detailed: detailed))
+        UserDefaults.standard.set(old > 0 ? (old + ratio) / 2 : ratio, forKey: key(detailed: detailed))
     }
 
-    static func describe(_ seconds: TimeInterval) -> String {
-        if seconds < 50 { return "less than a minute" }
-        let minutes = Int((seconds / 60).rounded())
-        return minutes <= 1 ? "about a minute" : "about \(minutes) minutes"
-    }
+    static func describe(_ seconds: TimeInterval) -> String { BuildEstimate.describe(seconds) }
 }
 
 private struct FullScreenModel: View {
@@ -150,10 +156,14 @@ struct RecordingDetailView: View {
         guard let started = job.startedAt else { return "" }
         let elapsed = date.timeIntervalSince(started)
         var total = BuildTime.estimate(for: recording, detailed: buildingDetailed)
-        // Once there is real progress, trust it more than the guess.
-        if job.fraction > 0.15, elapsed > 5 { total = elapsed / job.fraction }
+        // Once there is real progress, lean on it, more as it grows.
+        if job.fraction > 0.05, elapsed > 3 {
+            let measured = elapsed / job.fraction
+            let trust = min(1, job.fraction * 2.5)
+            total = trust * measured + (1 - trust) * total
+        }
         let left = total - elapsed
-        return left < 10 ? "Almost done" : "\(BuildTime.describe(left).capitalizedFirst) left"
+        return left < 8 ? "Almost done" : "\(BuildTime.describe(left).capitalizedFirst) left"
     }
     @StateObject private var job = ReconstructionJob()
     @State private var fullScreen = false

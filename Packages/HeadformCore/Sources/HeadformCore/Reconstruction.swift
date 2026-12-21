@@ -38,6 +38,9 @@ public struct ReconstructionOptions: Sendable {
     /// Overrides the preset's hole filling: false never fills.
     public var fillHoles: Bool?
     public var texture = TextureBaker.Settings()
+    /// A textured build simplifies the mesh to about this many triangles
+    /// first (the texture carries the fine detail); nil keeps every one.
+    public var texturedMeshTriangles: Int? = 150_000
     /// Re-align every depth frame to the model (ICP) before fusing, and skip
     /// frames that don't fit. nil: on for face and head scans.
     public var refinePoses: Bool?
@@ -451,6 +454,10 @@ public enum Reconstruction {
         }
         #if canImport(Metal)
         if let size = options.textureSize, options.colorize, !keyframes.isEmpty {
+            if let target = options.texturedMeshTriangles, mesh.triangleCount > target {
+                progress("Simplifying", 0)
+                mesh = timed("simplify") { mesh.simplified(toTriangles: target) }
+            }
             let atlas = timed("unwrap") { TextureAtlas.unwrap(mesh, size: size) }
             var textured = atlas.mesh
             let texels = timed("rasterize") { TextureAtlas.rasterize(textured, size: size) }
@@ -543,7 +550,7 @@ public enum Reconstruction {
         var textureFile: String?
         #if canImport(ImageIO)
         let textureURL = folder.appendingPathComponent("\(baseName)_texture.jpg")
-        if mesh.uvs.count == mesh.vertexCount, let data = mesh.texture?.encoded(jpegQuality: 0.9) {
+        if mesh.uvs.count == mesh.vertexCount, let data = mesh.texture?.encoded(jpegQuality: 0.85) {
             try data.write(to: textureURL, options: .atomic)
             textureFile = textureURL.lastPathComponent
             urls.append(textureURL)
@@ -561,7 +568,7 @@ public enum Reconstruction {
         try MeshExporter.writeSTL(mesh, to: stl); urls.append(stl)
         let glb = folder.appendingPathComponent("\(baseName).glb")
         try MeshExporter.writeGLB(mesh, to: glb); urls.append(glb)
-        #if canImport(ModelIO)
+        #if canImport(SceneKit)
         let usdz = folder.appendingPathComponent("\(baseName).usdz")
         if (try? MeshExporter.writeUSDZ(mesh, to: usdz, textureURL: textureFile.map { folder.appendingPathComponent($0) })) != nil {
             urls.append(usdz)

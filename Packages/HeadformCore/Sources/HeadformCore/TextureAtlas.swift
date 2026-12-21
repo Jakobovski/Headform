@@ -137,9 +137,9 @@ public enum TextureAtlas {
 
         // Fold tiny charts (noise in hair, leftovers) into a neighboring chart
         // that also faces their way: each chart costs padding in the atlas.
-        for _ in 0..<2 {
+        for _ in 0..<4 {
             var merged = false
-            for c in charts.indices where !charts[c].isEmpty && charts[c].count < 64 {
+            for c in charts.indices where !charts[c].isEmpty && charts[c].count < 400 {
                 var votes = [Int32: Int]()
                 for t in charts[c] {
                     for k in 0..<3 {
