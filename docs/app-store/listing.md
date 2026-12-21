@@ -133,5 +133,7 @@ Store Connect).
 
 ## Screenshots
 
-6.9" iPhone (1320 x 2868), portrait, in `docs/app-store/screenshots/`. No
+6.9" iPhone (1320 x 2868), portrait, in `docs/app-store/screenshots/`. App Store
+Connect now asks for the 6.1"/6.3" size as the main iPhone set, so the uploaded
+copies are the 1206 x 2622 versions in `docs/app-store/screenshots/6.3in/`. No
 real people's faces in public screenshots without Zohar's OK.
