@@ -3,7 +3,6 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.apple.com/app/id0000000000"><img alt="Download on the App Store (coming soon)" src="https://img.shields.io/badge/App_Store-coming_soon-0D96F6?logo=apple&logoColor=white"></a>
   <a href="https://github.com/Jakobovski/Headform/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jakobovski/Headform/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-5fe0cf"></a>
   <img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-c77dff">
@@ -15,6 +14,10 @@ detailed, full-color 3D model right on the phone in about a minute.
 
 It is free and open source, with no account and no cloud. Your scans stay on
 your iPhone unless you choose to share them.
+
+<p align="center">
+  <a href="https://apps.apple.com/app/id0000000000"><img alt="Download on the App Store (coming soon)" src="https://img.shields.io/badge/Download_on_the-App_Store_(coming_soon)-0D96F6?style=for-the-badge&logo=apple&logoColor=white"></a>
+</p>
 
 ## Screenshots
 
@@ -34,6 +37,7 @@ your iPhone unless you choose to share them.
 
 - **Two ways to scan.** Scan your face by turning your head in front of the
   phone, or scan your whole head while someone walks the phone around you.
+  An optional setting keeps your shoulders in the model.
 - **Spoken guidance.** The app tells you out loud where to turn next and when
   to slow down, so you never need to look at the screen while scanning.
 - **Detailed models.** Hundreds of depth frames are aligned and merged into a
@@ -44,16 +48,6 @@ your iPhone unless you choose to share them.
   share sheet or AirDrop.
 - **Five export formats.** USDZ, GLB, STL, OBJ and PLY, or all of them in one .zip.
 - **Measurements.** The size of each model is shown in centimeters and inches.
-
-## Scan modes
-
-| Mode | How you scan |
-|---|---|
-| My face | Hold the phone still, about 30 cm (12 in) away, and slowly turn your head left, right, up and down |
-| My whole head | Sit still while a helper walks the phone slowly all the way around your head |
-
-An optional **Keep shoulders** setting includes your shoulders and upper chest
-in the model.
 
 ## Export formats
 
@@ -125,7 +119,6 @@ you can work on the algorithms without a phone in your hand.
 | `Packages/ShapeloomCore/Sources/shapeloom` | Mac command-line tool |
 | `Packages/ShapeloomCore/Tests` | Unit tests |
 | `scripts/pull-recordings.sh` | Copies recordings off an iPhone connected by USB |
-| `viewer/index.html` | Browser 3D viewer: open it and drop a `model.ply` onto it |
 
 Copy recordings from a connected iPhone and rebuild one on the Mac:
 
