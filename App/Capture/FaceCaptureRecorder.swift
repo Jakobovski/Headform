@@ -99,8 +99,15 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     weak var session: ARSession?
-    /// Full-head mode: the head's pose in world space, from the last frame the face was tracked.
+    /// Full-head mode: the head's pose in world space. It is measured from
+    /// the face anchor while the face is in view at the start of the
+    /// recording, then locked: the face anchor is unreliable when the face is
+    /// seen from the side, and invisible behind the head, while world
+    /// tracking (rear camera) stays accurate all the way around. So the
+    /// person keeps their head still and only the phone moves.
     private var headInWorld: simd_float4x4?
+    private var headLocked = false
+    private var headSamples: [SIMD3<Float>] = []
 
     private var folder: URL?
     private var manifest: CaptureManifest?
@@ -142,6 +149,8 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         } else {
             guard let face = Self.face(in: frame) else { throw RecorderError.noFace }
             headInWorld = face.transform
+            headSamples = [SIMD3(face.transform.columns.3.x, face.transform.columns.3.y, face.transform.columns.3.z)]
+            headLocked = false
         }
         let depthSize = frame.capturedDepthData.map {
             (CVPixelBufferGetWidth($0.depthDataMap), CVPixelBufferGetHeight($0.depthDataMap))
@@ -199,15 +208,28 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
 
         // Camera pose in the head's coordinate frame.
         let cameraToHead: simd_float4x4
-        if let face {
+        if mode == .fullHead, isRecording, let head = headInWorld,
+           case .normal = frame.camera.trackingState {
+            if !headLocked, let face {
+                // Average the head position over the first frontal second.
+                let toCamera = face.transform.inverse * frame.camera.transform
+                let dir = normalize(SIMD3(toCamera.columns.3.x, toCamera.columns.3.y, toCamera.columns.3.z))
+                if abs(atan2(dir.x, dir.z)) < 0.35 {
+                    headSamples.append(SIMD3(face.transform.columns.3.x, face.transform.columns.3.y, face.transform.columns.3.z))
+                    var locked = head
+                    let mean = headSamples.reduce(.zero, +) / Float(headSamples.count)
+                    locked.columns.3 = SIMD4(mean, 1)
+                    headInWorld = locked
+                }
+            }
+            if !headLocked && (headSamples.count >= 8 || elapsed > 1.5) { headLocked = true }
+            cameraToHead = (headInWorld ?? head).inverse * frame.camera.transform
+        } else if let face {
             cameraToHead = face.transform.inverse * frame.camera.transform
             if mode == .fullHead { headInWorld = face.transform }
-        } else if mode == .fullHead, isRecording, let head = headInWorld,
-                  case .normal = frame.camera.trackingState {
-            cameraToHead = head.inverse * frame.camera.transform
         } else {
             setGuidance(isRecording && mode == .fullHead
-                ? "Tracking lost. Bring the phone back in front of your face for a moment."
+                ? "Move the phone more slowly so tracking can catch up."
                 : "I can't see your face. Hold the phone in front of you.")
             return
         }
@@ -306,7 +328,9 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             depthFile: "depth/\(name).f32", confidenceFile: "depth/\(name).conf",
             imageFile: isKeyframe ? "images/\(name).heic" : nil,
             sharpness: sharpness,
-            depthIntrinsics: Self.depthIntrinsics(depth, width: CVPixelBufferGetWidth(map), height: CVPixelBufferGetHeight(map)))
+            depthIntrinsics: Self.depthIntrinsics(depth, width: CVPixelBufferGetWidth(map), height: CVPixelBufferGetHeight(map)),
+            cameraInWorld: frame.camera.transform.flatColumns,
+            faceInWorld: Self.face(in: frame)?.transform.flatColumns)
         manifest!.frames.append(record)
         depthFrameCount = manifest!.frames.count
 

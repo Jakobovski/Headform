@@ -101,10 +101,16 @@ public struct CaptureFrame: Codable, Sendable {
     public var imageFile: String?
     /// Variance of the Laplacian of the luma image (higher is sharper).
     public var sharpness: Float
+    /// Raw ARKit world-tracking camera pose, 16 floats column-major (newer recordings).
+    public var cameraInWorld: [Float]?
+    /// Raw ARKit face anchor pose in world space when the face was tracked (newer recordings).
+    public var faceInWorld: [Float]?
 
     public init(index: Int, timestamp: Double, cameraToWorld: [Float], intrinsics: [Float],
                 depthFile: String, confidenceFile: String, imageFile: String?, sharpness: Float,
-                depthIntrinsics: [Float]? = nil) {
+                depthIntrinsics: [Float]? = nil, cameraInWorld: [Float]? = nil, faceInWorld: [Float]? = nil) {
+        self.cameraInWorld = cameraInWorld
+        self.faceInWorld = faceInWorld
         self.depthIntrinsics = depthIntrinsics
         self.index = index
         self.timestamp = timestamp
