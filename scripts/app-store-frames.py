@@ -2,7 +2,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import os
 R=os.path.expanduser('~/development/Shapeloom/docs/app-store/screenshots')
 W,H=1320,2868
-items=[('detail','Scan yourself in 3D','Detailed, colored models\nbuilt right on your iPhone'),
+items=[('viewer','Scan yourself in 3D','Detailed, colored models\nyou can spin and zoom'),
+       ('detail','Built on your iPhone','Tap once to build the 3D model.\nNo cloud, no waiting in line'),
        ('export','Print it. Share it.','STL, OBJ, USDZ, GLB and PLY\nin one tap'),
        ('library','Private by design','No account, no cloud.\nYour scans stay on your phone')]
 def font(sz,bold):
