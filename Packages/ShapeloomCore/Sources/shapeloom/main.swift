@@ -25,6 +25,8 @@ OPTIONS
   --keep-all         keep every piece, not just the scanned object
   --no-color         skip projecting photo colors
   --no-align         use recorded poses as-is (skip ICP alignment)
+  --distortion-from R rectify depth with the lens distortion table of recording R
+                     (same phone), for recordings made before it was saved
 
 A dataset folder is any folder whose subfolders are recordings (each has a
 manifest.json). `bench` writes one result folder per recording plus
@@ -65,6 +67,12 @@ while i < args.count {
     case "--keep-all": options.isolateObject = false
     case "--no-color": options.colorize = false
     case "--no-align": options.refinePoses = false
+    case "--distortion-from":
+        let path = (value() as NSString).expandingTildeInPath
+        guard let m = try? CaptureManifest.load(from: URL(fileURLWithPath: path)), let d = m.lensDistortion else {
+            fail("no lens distortion table in \(path)/manifest.json")
+        }
+        options.lensDistortion = d
     case "--detail": detail = value()
     case "--shaded": shaded = true
     case "--closeup": closeup = true

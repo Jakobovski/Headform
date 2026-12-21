@@ -42,6 +42,9 @@ public struct ReconstructionOptions: Sendable {
     /// outside is discarded before the fine pass.
     public var cropMin: SIMD3<Float>?
     public var cropMax: SIMD3<Float>?
+    /// Lens distortion to use when the recording has none (borrowed from
+    /// another recording made with the same phone).
+    public var lensDistortion: LensDistortion?
     /// Apply the preset that fits how the recording was captured.
     public var automaticPreset = true
 
@@ -144,7 +147,8 @@ public enum Reconstruction {
             return try body()
         }
 
-        let manifest = try CaptureManifest.load(from: folder)
+        var manifest = try CaptureManifest.load(from: folder)
+        if manifest.lensDistortion == nil { manifest.lensDistortion = requested.lensDistortion }
         var options = requested
         // Recordings from before captureMode existed were all front TrueDepth
         // face scans (they carry their own depth intrinsics).

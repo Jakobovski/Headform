@@ -35,6 +35,9 @@ public struct CaptureManifest: Codable, Sendable {
     /// Height (world y) of the supporting surface under the object, if ARKit found one.
     public var groundHeight: Float?
     public var frames: [CaptureFrame]
+    /// Depth camera lens distortion (AVCameraCalibrationData), when the
+    /// recording has it. Depth maps are rectified with it on load.
+    public var lensDistortion: LensDistortion?
 
     public init(createdAt: Date, captureMode: String? = nil, label: String = "", notes: String? = nil,
                 referenceDimensionsMM: [Float]? = nil, deviceModel: String, imageWidth: Int, imageHeight: Int,
@@ -65,7 +68,11 @@ public struct CaptureManifest: Codable, Sendable {
         _ = depth.withUnsafeMutableBytes { depthData.copyBytes(to: $0) }
         let confidence: [UInt8] = confData.map { [UInt8]($0) }.flatMap { $0.count == count ? $0 : nil }
             ?? [UInt8](repeating: 2, count: count)
-        return DepthFrame(width: depthWidth, height: depthHeight, depth: depth, confidence: confidence)
+        let frame = DepthFrame(width: depthWidth, height: depthHeight, depth: depth, confidence: confidence)
+        if let lensDistortion, ProcessInfo.processInfo.environment["SHAPELOOM_UNDISTORT"] != "0" {
+            return lensDistortion.rectify(frame)
+        }
+        return frame
     }
 
     public var focus: SIMD3<Float> { SIMD3(focusPoint[0], focusPoint[1], focusPoint[2]) }
@@ -125,6 +132,68 @@ public struct CaptureFrame: Codable, Sendable {
     public var position: SIMD3<Float> { SIMD3(cameraToWorld[12], cameraToWorld[13], cameraToWorld[14]) }
     /// Viewing direction in world space (ARKit cameras look down -z).
     public var forward: SIMD3<Float> { -SIMD3(cameraToWorld[8], cameraToWorld[9], cameraToWorld[10]) }
+}
+
+/// AVCameraCalibrationData's radial lens distortion: a lookup table of
+/// relative magnification over linearly spaced radii from the distortion
+/// center, in pixels of `referenceSize` (the calibration's reference
+/// dimensions). It maps an undistorted (pinhole) point to where the lens
+/// put it, which is what rectification needs: each output pixel samples
+/// the recorded map at its distorted position.
+public struct LensDistortion: Codable, Sendable {
+    public var lookupTable: [Float]
+    /// Distortion center, x y in reference pixels.
+    public var center: [Float]
+    /// Reference width and height the center is measured in.
+    public var referenceSize: [Float]
+
+    public init(lookupTable: [Float], center: [Float], referenceSize: [Float]) {
+        self.lookupTable = lookupTable
+        self.center = center
+        self.referenceSize = referenceSize
+    }
+
+    /// Where the lens imaged undistorted point `p`, both in pixels of an
+    /// image of size `size` (Apple's reference lensDistortionPointForPoint).
+    public func distortedPoint(_ p: SIMD2<Float>, size: SIMD2<Float>) -> SIMD2<Float> {
+        guard lookupTable.count >= 2, center.count == 2, referenceSize.count == 2 else { return p }
+        let scale = size / SIMD2(referenceSize[0], referenceSize[1])
+        let c = SIMD2(center[0], center[1]) * scale
+        let dmax = simd_max(c, size - c)
+        let rMax = simd_length(dmax)
+        let v = p - c
+        let r = simd_length(v)
+        let n = lookupTable.count
+        let magnification: Float
+        if r < rMax {
+            let x = r * Float(n - 1) / rMax
+            let i = min(Int(x), n - 2)
+            let f = x - Float(i)
+            magnification = (1 - f) * lookupTable[i] + f * lookupTable[i + 1]
+        } else {
+            magnification = lookupTable[n - 1]
+        }
+        return c + v * (1 + magnification)
+    }
+
+    /// Resamples a depth frame onto the undistorted pinhole grid (nearest
+    /// neighbor, so depth edges don't blend into flying pixels).
+    public func rectify(_ frame: DepthFrame) -> DepthFrame {
+        let w = frame.width, h = frame.height
+        let size = SIMD2(Float(w), Float(h))
+        var depth = [Float](repeating: 0, count: w * h)
+        var confidence = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let q = distortedPoint(SIMD2(Float(x), Float(y)), size: size)
+                let sx = Int((q.x).rounded()), sy = Int((q.y).rounded())
+                guard sx >= 0, sy >= 0, sx < w, sy < h else { continue }
+                depth[y * w + x] = frame.depth[sy * w + sx]
+                confidence[y * w + x] = frame.confidence[sy * w + sx]
+            }
+        }
+        return DepthFrame(width: w, height: h, depth: depth, confidence: confidence)
+    }
 }
 
 public struct DepthFrame: Sendable {

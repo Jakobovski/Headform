@@ -376,6 +376,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             cameraInWorld: frame.camera.transform.flatColumns,
             faceInWorld: Self.face(in: frame)?.transform.flatColumns)
         manifest!.frames.append(record)
+        if manifest!.lensDistortion == nil { manifest!.lensDistortion = Self.lensDistortion(depth) }
         depthFrameCount = manifest!.frames.count
 
         let bytes = Self.copyPlane(map)
@@ -525,6 +526,18 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
 
     static func face(in frame: ARFrame) -> ARFaceAnchor? {
         frame.anchors.lazy.compactMap { $0 as? ARFaceAnchor }.first { $0.isTracked }
+    }
+
+    /// The depth camera's radial lens distortion, so the reconstruction can
+    /// rectify the depth maps.
+    static func lensDistortion(_ depth: AVDepthData) -> LensDistortion? {
+        guard let calibration = depth.cameraCalibrationData,
+              let table = calibration.lensDistortionLookupTable, !table.isEmpty else { return nil }
+        let values = table.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let c = calibration.lensDistortionCenter
+        let ref = calibration.intrinsicMatrixReferenceDimensions
+        return LensDistortion(lookupTable: values, center: [Float(c.x), Float(c.y)],
+                              referenceSize: [Float(ref.width), Float(ref.height)])
     }
 
     /// TrueDepth intrinsics scaled to the depth map's resolution.
