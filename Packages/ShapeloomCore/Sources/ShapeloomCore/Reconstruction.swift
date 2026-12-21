@@ -37,6 +37,20 @@ public struct ReconstructionOptions: Sendable {
 
     /// Close-range preset for front TrueDepth head scans: small volume,
     /// sub-millimeter voxels, no ground plane, no confidence map.
+    /// Front TrueDepth on a small object standing on a table: fine voxels,
+    /// ground removed, no confidence map.
+    public mutating func applyCloseObjectPreset() {
+        coarseExtent = 0.8
+        coarseVoxelSize = 0.004
+        minVoxelSize = 0.0005
+        margin = 0.015
+        removeGround = true
+        groundClearance = 0.002
+        fusion.minDepth = 0.12
+        fusion.maxDepth = 0.8
+        fusion.minConfidence = 0
+    }
+
     public mutating func applyFacePreset(fullHead: Bool = false) {
         coarseExtent = 0.6
         coarseVoxelSize = 0.004
@@ -87,8 +101,12 @@ public enum Reconstruction {
 
         let manifest = try CaptureManifest.load(from: folder)
         var options = requested
-        if options.automaticPreset, let mode = manifest.captureMode, mode == "face" || mode == "head" {
-            options.applyFacePreset(fullHead: mode == "head")
+        if options.automaticPreset, let mode = manifest.captureMode {
+            switch mode {
+            case "face", "head": options.applyFacePreset(fullHead: mode == "head")
+            case "object": options.applyCloseObjectPreset()
+            default: break
+            }
         }
         let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
         guard !frames.isEmpty else { throw CaptureError.noFrames }

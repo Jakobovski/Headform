@@ -24,7 +24,13 @@ struct FaceCaptureContainer: UIViewRepresentable {
 
 struct CaptureView: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var recorder = FaceCaptureRecorder()
+    @StateObject private var recorder: FaceCaptureRecorder
+
+    init(mode: FaceCaptureRecorder.ScanMode) {
+        let recorder = FaceCaptureRecorder()
+        recorder.mode = mode
+        _recorder = StateObject(wrappedValue: recorder)
+    }
     @AppStorage("lastLabel") private var label = ""
     @State private var notes = ""
     @State private var errorMessage: String?
@@ -85,7 +91,7 @@ struct CaptureView: View {
     }
 
     private var statusText: String {
-        guard recorder.faceVisible, let d = recorder.distance else { return "No face" }
+        guard recorder.faceVisible, let d = recorder.distance else { return recorder.mode == .object ? "No object" : "No face" }
         return "\(Int((d * 100).rounded())) cm"
     }
 
@@ -97,7 +103,13 @@ struct CaptureView: View {
                 .font(.headline)
                 .multilineTextAlignment(.center)
             HStack(spacing: 14) {
-                if recorder.mode == .face {
+                if recorder.mode == .object {
+                    ForEach(0..<8, id: \.self) { i in
+                        Circle().fill(c.objectSectors.contains(i) ? Color.green : Color.secondary.opacity(0.3))
+                            .frame(width: 14, height: 14)
+                    }
+                    coverageItem("arrow.down.to.line", c.objectTop ? 1 : 0)
+                } else if recorder.mode == .face {
                     coverageItem("arrow.left", c.turnedLeft / goal)
                     coverageItem("arrow.right", c.turnedRight / goal)
                     coverageItem("arrow.up", c.tiltedUp / (goal * 0.6))
@@ -137,12 +149,6 @@ struct CaptureView: View {
 
     private var setupCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if FaceCaptureRecorder.supportsFullHead {
-                Picker("Scan", selection: $recorder.mode) {
-                    ForEach(FaceCaptureRecorder.ScanMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
             TextField("Name (for the dataset)", text: $label)
                 .textFieldStyle(.roundedBorder)
                 .focused($editing)
@@ -151,7 +157,9 @@ struct CaptureView: View {
                 .focused($editing)
             Text(recorder.guidance)
                 .font(.headline)
-            Text(recorder.mode == .face
+            Text(recorder.mode == .object
+                 ? "Put the object on a table with some space around it. Hold the phone with the screen facing the object, 20 to 40 cm away. Tap record, then slowly circle all the way around it and finish by looking down from above. You won't see the screen, so listen for the voice."
+                 : recorder.mode == .face
                  ? "Stay close: hold the phone 25 to 40 cm from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next."
                  : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm: to your left ear, behind your head, to your right ear, then above. You won't see the screen, so listen for the voice.")
                 .font(.caption)

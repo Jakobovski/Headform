@@ -2,7 +2,8 @@ import SwiftUI
 
 struct LibraryView: View {
     @State private var recordings: [RecordingSummary] = []
-    @State private var capturing = false
+    @State private var choosing = false
+    @State private var scan: ScanChoice?
 
     var body: some View {
         NavigationStack {
@@ -30,7 +31,7 @@ struct LibraryView: View {
             .overlay {
                 if recordings.isEmpty {
                     ContentUnavailableView("No recordings yet", systemImage: "cube.transparent",
-                                           description: Text("Scan your face with the front camera, then reconstruct it here or on your Mac."))
+                                           description: Text("Scan a face, a whole head or an object, then reconstruct it here or on your Mac."))
                 }
             }
             .navigationTitle("Shapeloom")
@@ -38,9 +39,9 @@ struct LibraryView: View {
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     Button {
-                        capturing = true
+                        choosing = true
                     } label: {
-                        Label("New face scan", systemImage: "faceid")
+                        Label("New scan", systemImage: "viewfinder")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
@@ -54,7 +55,21 @@ struct LibraryView: View {
                 .padding()
                 .background(.bar)
             }
-            .fullScreenCover(isPresented: $capturing, onDismiss: reload) { CaptureView() }
+            .sheet(isPresented: $choosing) {
+                ScanChooser { choice in
+                    choosing = false
+                    // Let the sheet finish closing before the camera opens.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { scan = choice }
+                }
+            }
+            .fullScreenCover(item: $scan, onDismiss: reload) { choice in
+                switch choice {
+                case .face: CaptureView(mode: .face)
+                case .fullHead: CaptureView(mode: .fullHead)
+                case .smallObject: CaptureView(mode: .object)
+                case .largeObject: LiDARCaptureView()
+                }
+            }
             .onAppear(perform: reload)
             .refreshable { reload() }
         }

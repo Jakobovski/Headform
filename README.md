@@ -7,15 +7,17 @@ Open-source 3D face and head scanner for iPhone, using the front TrueDepth
 algorithms we can find, on the phone or on a Mac. Quality first: processing
 may take minutes, and that is fine.
 
-The front TrueDepth sensor is much more detailed than the rear LiDAR at
-close range (about 20 to 50 cm), which makes it the right sensor for faces.
-Rear LiDAR capture for larger objects existed in the first commit and can
-come back later as a second mode; the reconstruction pipeline already
-handles both.
+When you tap **New scan**, the app asks what you're scanning:
 
-> Status: early. The capture app, the reconstruction pipeline and the Mac
-> benchmark tool work end to end in code, but have not been tuned on real
-> recordings yet. That is the next step (see *Benchmark dataset*).
+| Choice | Camera | How you scan |
+|---|---|---|
+| My face | Front TrueDepth | Hold the phone still, turn your head |
+| My whole head | Front TrueDepth + world tracking | Keep still, move the phone all the way around your head |
+| A small object, up close | Front TrueDepth + world tracking | Screen faces the object, 20 to 40 cm, circle it |
+| A bigger object | Rear LiDAR | Walk around it, 30 cm to 1.5 m |
+
+Every mode has spoken guidance (closer, farther, slower, where to go next),
+since you often can't see the screen while scanning.
 
 ## How it works
 
