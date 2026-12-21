@@ -37,6 +37,10 @@ public struct ReconstructionOptions: Sendable {
     /// After frame-by-frame alignment, re-align every kept frame to the
     /// TSDF fused from all of them (needs a refinement region). nil: off.
     public var globalRefinement: GlobalRefinement.Settings?
+    /// Align frames recorded while the face anchor was lost (see
+    /// UntrackedRecovery) and use the ones that fit. Face scans only.
+    public var recoverUntracked = true
+    public var recovery = UntrackedRecovery.Settings()
 
     /// Optional region of interest in recording coordinates; geometry
     /// outside is discarded before the fine pass.
@@ -136,6 +140,10 @@ public struct ReconstructionReport: Codable, Sendable {
     /// refinement round (mm).
     public var globalResidualMM: [Float]?
     public var stageSeconds: [String: Double]
+    /// Frames recorded while the face anchor was lost, and how many of them
+    /// were aligned to the model and used (nil when there were none).
+    public var untrackedFrameCount: Int? = nil
+    public var recoveredFrameCount: Int? = nil
 }
 
 public enum Reconstruction {
@@ -174,16 +182,39 @@ public enum Reconstruction {
             default: break
             }
         }
+        let env = ProcessInfo.processInfo.environment
+        var allFrames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
+        // Test hook: SHAPELOOM_FAKE_UNTRACKED="a-b,c-d" marks those frame
+        // indices as untracked, with the last tracked pose as the guess
+        // (what the app stores when world tracking is unavailable).
+        if let spec = env["SHAPELOOM_FAKE_UNTRACKED"] {
+            let ranges = spec.split(separator: ",").compactMap { part -> ClosedRange<Int>? in
+                let ab = part.split(separator: "-").compactMap { Int($0) }
+                return ab.count == 2 ? ab[0]...ab[1] : nil
+            }
+            var lastTracked: [Float]?
+            for i in allFrames.indices {
+                if ranges.contains(where: { $0.contains(allFrames[i].index) }) {
+                    allFrames[i].poseTracked = false
+                    if let p = lastTracked { allFrames[i].cameraToWorld = p }
+                } else if allFrames[i].isPoseTracked {
+                    lastTracked = allFrames[i].cameraToWorld
+                }
+            }
+        }
         // Frames recorded while the face anchor was lost carry only a pose
-        // guess; leave them out unless they are recovered by alignment.
-        let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride))
-            .map { manifest.frames[$0] }
-            .filter(\.isPoseTracked)
-        guard !frames.isEmpty else { throw CaptureError.noFrames }
+        // guess; they are left out unless recovered by alignment, which
+        // needs the global refinement from recorded poses (face scans).
+        let untrackedCount = allFrames.filter { !$0.isPoseTracked }.count
+        var recover = options.recoverUntracked && untrackedCount > 0
+            && options.refinePoses == true && options.globalRefinement?.start == "recorded"
+            && options.refinement.regionMin != nil && options.refinement.regionMax != nil
+        if env["SHAPELOOM_RECOVER"] == "0" { recover = false }
+        let frames = recover ? allFrames : allFrames.filter(\.isPoseTracked)
+        guard frames.contains(where: \.isPoseTracked) else { throw CaptureError.noFrames }
         let focus = manifest.focus
 
         // Pose refinement: recorded poses are only a starting guess.
-        let env = ProcessInfo.processInfo.environment
         // Experiment overrides.
         if let v = env["SHAPELOOM_ANGLE_W"] { options.fusion.angleWeighting = v == "1" }
         if let v = env["SHAPELOOM_Z2_W"] { options.fusion.depthSquaredFalloff = v == "1" }
@@ -196,8 +227,9 @@ public enum Reconstruction {
         if let v = env["SHAPELOOM_MINVOXEL_MM"].flatMap(Float.init) { options.minVoxelSize = v / 1000 }
         var poses = frames.map(\.cameraToWorldMatrix)
         var frameWeight = [Float](repeating: 1, count: frames.count)
-        var use = [Bool](repeating: true, count: frames.count)
+        var use = frames.map(\.isPoseTracked)
         var refinedCount: Int?
+        var recoveredCount: Int?
         var globalResidualMM: [Float]?
         if options.refinePoses == true {
             var global = options.globalRefinement
@@ -260,6 +292,48 @@ public enum Reconstruction {
                 globalResidualMM = result.meanResidualMM
                 if env["SHAPELOOM_DEBUG_ALIGN"] != nil {
                     FileHandle.standardError.write("global residual mm per round: \(result.meanResidualMM)\n".data(using: .utf8)!)
+                }
+
+                if recover {
+                    let tracked = result.frameResidualMM.enumerated().filter { use[$0.offset] && $0.element.isFinite }.map(\.element).sorted()
+                    let median = tracked.isEmpty ? 1 : tracked[tracked.count / 2]
+                    let rec = try timed("recover") {
+                        try UntrackedRecovery.recover(
+                            poses: poses, known: use, untracked: frames.map { !$0.isPoseTracked },
+                            regionMin: lo, regionMax: hi, fusion: options.fusion, global: g,
+                            referenceResidualMM: median, settings: options.recovery,
+                            progress: { progress("Recovering turned-away frames", $0) }) { i in
+                            (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+                        }
+                    }
+                    recoveredCount = rec.poses.count
+                    if env["SHAPELOOM_DEBUG_ALIGN"] != nil {
+                        FileHandle.standardError.write("recovered \(rec.poses.count) of \(untrackedCount) untracked frames (\(rec.attempted) tried), tracked median \(median) mm\n".data(using: .utf8)!)
+                    }
+                    if !rec.poses.isEmpty {
+                        for (i, p) in rec.poses { poses[i] = p; use[i] = true }
+                        // One more round over everything, so the recovered
+                        // frames and the tracked ones settle on one model.
+                        var last = g
+                        last.rounds = 1
+                        let final = try timed("global2") {
+                            try GlobalRefinement.refine(poses: poses, use: use, regionMin: lo, regionMax: hi,
+                                                        fusion: options.fusion, settings: last,
+                                                        progress: { progress("Refining alignment", $0) }) { i in
+                                (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+                            }
+                        }
+                        poses = final.poses
+                        for (i, r) in final.frameResidualMM.enumerated() where use[i] {
+                            if !r.isFinite { use[i] = false; continue }
+                            if options.residualFrameWeights {
+                                let t = r / max(median, 1e-3)
+                                frameWeight[i] = min(1, max(0.2, 2 / (1 + t * t)))
+                            }
+                        }
+                        refinedCount = use.filter { $0 }.count
+                        globalResidualMM = (globalResidualMM ?? []) + final.meanResidualMM
+                    }
                 }
             }
         }
@@ -362,7 +436,14 @@ public enum Reconstruction {
             vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount,
             sizeMM: sizeMM, referenceMM: manifest.referenceDimensionsMM, sizeErrorMM: sizeError,
             groundHeight: ground, watertight: mesh.isWatertight,
-            alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings)
+            alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings,
+            untrackedFrameCount: untrackedCount > 0 ? untrackedCount : nil,
+            recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil)
+        if let path = env["SHAPELOOM_DUMP_POSES"] {
+            var out: [String: [Float]] = [:]
+            for (i, f) in frames.enumerated() where use[i] { out[String(f.index)] = poses[i].flatColumns }
+            try? JSONEncoder().encode(out).write(to: URL(fileURLWithPath: path))
+        }
         return (mesh, report)
     }
 

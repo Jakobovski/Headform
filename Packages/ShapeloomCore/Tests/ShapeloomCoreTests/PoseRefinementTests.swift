@@ -22,7 +22,15 @@ final class PoseRefinementTests: XCTestCase {
                 while t < 0.6 {
                     let p = origin + dir * t
                     let len = length(p)
-                    if len < radius(p / len) { hit = t; break }
+                    if len < radius(p / len) {
+                        // Bisect back to the surface so depth isn't quantized to the step.
+                        var a = t - 0.0008, b = t
+                        for _ in 0..<12 {
+                            let m = (a + b) / 2, q = origin + dir * m, l = length(q)
+                            if l < radius(q / l) { b = m } else { a = m }
+                        }
+                        hit = b; break
+                    }
                     t += 0.0008
                 }
                 if hit > 0 { depth[v * width + u] = -(dirCam * hit).z }
@@ -91,6 +99,43 @@ final class PoseRefinementTests: XCTestCase {
             let before = length(recorded[i].columns.3 - truth[i].columns.3)
             let after = length((gauge * result.poses[i]).columns.3 - truth[i].columns.3)
             XCTAssertLessThan(after, before * 0.25, "frame \(i): \(before * 1000) mm -> \(after * 1000) mm")
+        }
+    }
+
+    func testUntrackedFramesAreRecoveredByWalkingFromTrackedOnes() throws {
+        let k = SIMD4<Float>(130, 130, 80, 60)
+        // The camera orbits 60 degrees; the last five frames lost tracking
+        // and only carry the last tracked pose as their guess.
+        let truth = (0..<16).map { i -> simd_float4x4 in
+            let a = Float(i) * 0.07 - 0.5
+            return lookAtOrigin(from: SIMD3(0.3 * sin(a), 0.01 * Float(i - 8), 0.3 * cos(a)))
+        }
+        let depths = truth.map { renderDepth($0, k: k) }
+        let lost = 11..<16
+        var poses = truth
+        for i in lost { poses[i] = truth[10] }
+        let known = truth.indices.map { !lost.contains($0) }
+        var global = GlobalRefinement.Settings()
+        global.pixelStride = 1
+        let result = try UntrackedRecovery.recover(
+            poses: poses, known: known, untracked: known.map { !$0 },
+            regionMin: SIMD3(repeating: -0.15), regionMax: SIMD3(repeating: 0.15),
+            fusion: MetalTSDFVolume.Settings(), global: global, referenceResidualMM: 1) { (depths[$0], k) }
+        XCTAssertEqual(Set(result.poses.keys), Set(lost))
+        for i in lost {
+            guard let p = result.poses[i] else { continue }
+            let mm = length(p.columns.3 - truth[i].columns.3) * 1000
+            let rel = p * truth[i].inverse
+            let deg = acos(min(1, max(-1, (rel.columns.0.x + rel.columns.1.y + rel.columns.2.z - 1) / 2))) * 180 / .pi
+            // What matters is where the frame's surface lands. This bumpy
+            // sphere only weakly pins sliding around it (one step from an
+            // exact neighbor already lands ~1.1 mm off); the guess started
+            // 15 to 70 mm off. Real faces are pinned by the nose and brow.
+            let pts = GlobalRefinement.points(depths[i], k, stride: 4, fusion: MetalTSDFVolume.Settings())
+            let surfaceMM = pts.map { length((p * SIMD4($0, 1) - truth[i] * SIMD4($0, 1))) }.reduce(0, +) / Float(pts.count) * 1000
+            XCTAssertLessThan(surfaceMM, 2.5, "frame \(i) surface off by \(surfaceMM) mm")
+            XCTAssertLessThan(mm, 2, "frame \(i) off by \(mm) mm")
+            XCTAssertLessThan(deg, 0.5, "frame \(i) off by \(deg) degrees")
         }
     }
     #endif
