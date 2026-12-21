@@ -146,6 +146,11 @@ struct RecordingDetailView: View {
     }
     @StateObject private var job = ReconstructionJob()
     @State private var fullScreen = false
+    @State private var name: String?
+    @State private var renaming = false
+    @State private var draftName = ""
+
+    private var title: String { name ?? recording.label }
 
     var body: some View {
         List {
@@ -218,7 +223,7 @@ struct RecordingDetailView: View {
             }
 
             if !job.files.isEmpty {
-                ExportSection(name: recording.label, files: job.files)
+                ExportSection(name: title, files: job.files)
             }
 
             Section("Recording") {
@@ -231,14 +236,30 @@ struct RecordingDetailView: View {
                 LabeledContent("Folder", value: recording.url.lastPathComponent).font(.caption)
             }
         }
-        .navigationTitle(recording.label)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            Button {
+                draftName = title
+                renaming = true
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
             if let usdz = job.files.first(where: { $0.pathExtension == "usdz" }) ?? job.files.first {
-                ShareLink(item: usdz, preview: SharePreview(recording.label, image: Image(systemName: "cube.transparent")))
+                ShareLink(item: usdz, preview: SharePreview(title, image: Image(systemName: "cube.transparent")))
             }
         }
         .onAppear { job.loadExisting(recording) }
+        .alert("Rename scan", isPresented: $renaming) {
+            TextField("Name", text: $draftName)
+            Button("Save") {
+                let new = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !new.isEmpty else { return }
+                name = new
+                RecordingStore.rename(recording, to: new)
+            }
+            Button("Cancel", role: .cancel) {}
+        }
         .fullScreenCover(isPresented: $fullScreen) {
             if let mesh = job.mesh { FullScreenModel(mesh: mesh, scene: job.scene) }
         }

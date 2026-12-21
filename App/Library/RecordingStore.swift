@@ -54,6 +54,12 @@ enum RecordingStore {
         .sorted { $0.createdAt > $1.createdAt }
     }
 
+    static func rename(_ recording: RecordingSummary, to label: String) {
+        guard var manifest = try? CaptureManifest.load(from: recording.url) else { return }
+        manifest.label = label
+        try? manifest.save(to: recording.url)
+    }
+
     static func delete(_ recording: RecordingSummary) {
         try? FileManager.default.removeItem(at: recording.url)
     }
