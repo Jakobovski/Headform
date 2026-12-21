@@ -92,7 +92,7 @@ struct CaptureView: View {
 
     private var statusText: String {
         guard recorder.faceVisible, let d = recorder.distance else { return recorder.mode == .object ? "No object" : "No face" }
-        return "\(Int((d * 100).rounded())) cm"
+        return Distance.label(d)
     }
 
     private var coverageGuide: some View {
@@ -158,10 +158,10 @@ struct CaptureView: View {
             Text(recorder.guidance)
                 .font(.headline)
             Text(recorder.mode == .object
-                 ? "Put the object on a table with some space around it. Hold the phone with the screen facing the object, 20 to 40 cm away. Tap record, then slowly circle all the way around it and finish by looking down from above. You won't see the screen, so listen for the voice."
+                 ? "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 20 to 40 cm (8 to 16 in) away. Tap record, then slowly circle all the way around it and finish by looking down from above. You won't see the screen, so listen for the voice."
                  : recorder.mode == .face
-                 ? "Stay close: hold the phone 25 to 40 cm from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next."
-                 : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm: to your left ear, behind your head, to your right ear, then above. You won't see the screen, so listen for the voice.")
+                 ? "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then slowly turn your head left, right, up and down while keeping the phone still. Shapeloom tells you out loud what to do next."
+                 : "Sit still and keep your head still. After you tap record, slowly move the phone around your head at about 30 cm (1 ft): to your left ear, behind your head, to your right ear, then above. You won't see the screen, so listen for the voice.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if voiceOn && !voice.hasHighQualityVoice {

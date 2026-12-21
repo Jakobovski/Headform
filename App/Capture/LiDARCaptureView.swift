@@ -98,7 +98,7 @@ struct LiDARCaptureView: View {
                     .padding(10).background(.ultraThinMaterial, in: Circle())
             }
             if let d = recorder.centerDistance {
-                Text(String(format: "%.0f cm", d * 100)).font(.callout.monospacedDigit())
+                Text(Distance.label(d)).font(.callout.monospacedDigit())
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
             }
@@ -121,7 +121,7 @@ struct LiDARCaptureView: View {
             TextField("Notes (optional)", text: $notes)
                 .textFieldStyle(.roundedBorder)
                 .focused($editing)
-            Text("Aim the crosshair at the object, tap record, then walk slowly all the way around it, high and low. Keep it about 30 cm to 1.5 m away. Best for things bigger than a shoe.")
+            Text("Aim the crosshair at the object, tap record, then walk slowly all the way around it, high and low. This uses the rear camera, so you can watch the screen. Keep it about 30 cm to 1.5 m (1 to 5 ft) away. Best for things bigger than a shoe.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

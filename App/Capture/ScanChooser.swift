@@ -17,10 +17,10 @@ enum ScanChoice: String, Identifiable, CaseIterable {
 
     var detail: String {
         switch self {
-        case .face: return "Front camera. Hold the phone still and turn your head. The most detailed option."
-        case .fullHead: return "Front camera. Keep your head still and move the phone all the way around it, including behind."
-        case .smallObject: return "Front camera, 20 to 40 cm away. For things up to about shoe size: toys, tools, glasses, a mug."
-        case .largeObject: return "Rear LiDAR camera, 30 cm to 1.5 m away. For bigger things: a chair, a backpack, a bike helmet."
+        case .face: return "Uses the front camera. Hold the phone still and turn your head. The most detailed option."
+        case .fullHead: return "Uses the front camera. Keep your head still and move the phone all the way around it, including behind."
+        case .smallObject: return "Uses the front camera (the selfie side), 20 to 40 cm (8 to 16 in) away. For things up to about shoe size: toys, tools, glasses, a mug."
+        case .largeObject: return "Uses the rear camera (LiDAR), 30 cm to 1.5 m (1 to 5 ft) away. For bigger things: a chair, a backpack, a bike helmet."
         }
     }
 
@@ -67,7 +67,7 @@ struct ScanChooser: View {
                         }
                     }
                 } footer: {
-                    Text("Not sure? Small things that fit in your hands scan best with the front camera, up close. Anything bigger works better with the rear LiDAR.")
+                    Text("Small objects are scanned with the front camera, up close, because it sees fine detail. Large objects need the rear camera, which reaches farther. If it fits in your hands, choose small.")
                 }
             }
             .navigationTitle("What are you scanning?")

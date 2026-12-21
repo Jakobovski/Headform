@@ -28,7 +28,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         var errorDescription: String? {
             switch self {
             case .noFace: return "No face found yet. Hold the phone at arm's length, facing you."
-            case .noObject: return "Can't see the object yet. Point the screen side of the phone at it, 20 to 40 cm away, and wait a second for tracking."
+            case .noObject: return "Can't see the object yet. Point the screen side of the phone at it, 20 to 40 cm (8 to 16 in) away, and wait a second for tracking."
             }
         }
     }
