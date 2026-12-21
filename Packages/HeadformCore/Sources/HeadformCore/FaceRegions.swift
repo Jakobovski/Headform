@@ -22,6 +22,12 @@ public struct FaceRegion: Sendable, Codable {
     public var radii: SIMD3<Float>
     /// `CaptureFrame.index` of the photo that paints the region.
     public var referenceFrame: Int
+    /// Where the eye looks in that photo, relative to the head: degrees to
+    /// the subject's left (+x of the head frame) and up. nil: not measured.
+    public var gazeDegrees: SIMD2<Float>? = nil
+    /// How far the two eyes are from their usual relation to each other in
+    /// that photo: degrees sideways and up/down, 0 when they look the same way.
+    public var gazeApartDegrees: SIMD2<Float>? = nil
 
     /// Where the blend starts to fade, as a fraction of the radii.
     public static let feather: ClosedRange<Float> = 0.5...1.0
@@ -47,6 +53,8 @@ public struct EyeObservation: Sendable {
     /// Pupil offset from the outline center along the eye, over its width:
     /// near 0 when the eye looks at the camera.
     public var gaze: [Float]
+    /// Pupil centers in the same pixels as `centers`; nil where not found.
+    public var pupils: [SIMD2<Float>?] = [nil, nil]
     /// Head turn away from the camera, radians (Vision's estimate).
     public var yaw: Float
 }
@@ -60,6 +68,9 @@ public struct EyeReport: Codable, Sendable {
     public var usedCPU: Bool
     public var applied: Bool
     public var referenceFrame: Int?
+    /// How far the two eyes are from looking the same way, in the photo they
+    /// were painted from: degrees sideways and up/down.
+    public var gazeDifferenceDegrees: SIMD2<Float>? = nil
     /// Why the eyes are blended from every photo instead (nil when applied).
     public var reason: String?
 }
@@ -138,6 +149,7 @@ public enum FaceRegions {
             guard width > 1 else { return nil }
             obs.centers.append(c)
             obs.openness.append(height / width)
+            obs.pupils[obs.centers.count - 1] = pupil.first
             obs.gaze.append(pupil.first.map { dot($0 - c, axis) / width } ?? 0)
         }
         return obs
@@ -206,6 +218,27 @@ public enum FaceRegions {
         // and down, the outer half a fade into the rest of the face).
         let radii = SIMD3<Float>(0.40, 0.28, 0.36) * separation
 
+        // Where each eye looks. Someone looking at the phone points each eye
+        // at it, so the lines of sight from the phone through the pupil all
+        // pass through that eyeball's center: fit it, robustly, from every
+        // photo. In any one photo, the pupil's line then meets the eyeball
+        // where the eye is turned to.
+        let eyeballRadius: Float = 0.0115
+        func pupilRay(_ obs: EyeObservation, _ e: Int) -> (origin: SIMD3<Float>, direction: SIMD3<Float>)? {
+            guard let f = byIndex[obs.frameIndex], obs.pupils.count == 2, let pupil = obs.pupils[e] else { return nil }
+            let q = undistort(pupil), k = f.intrinsics(scaledBy: 1), c2w = pose(f)
+            let d = c2w * SIMD4((q.x - k.z) / k.x, -(q.y - k.w) / k.y, -1, 0), o = c2w.columns.3
+            return (SIMD3(o.x, o.y, o.z), simd_normalize(SIMD3(d.x, d.y, d.z)))
+        }
+        let eyeballs: [SIMD3<Float>?] = (0..<2).map { e in
+            let start = eyes[e] - SIMD3(0, 0, 0.01)
+            return eyeballCenter(rays: frontal.compactMap { pupilRay($0, e) }, start: start)
+        }
+        func gaze(_ obs: EyeObservation, _ e: Int) -> SIMD3<Float>? {
+            guard let c = eyeballs[e], let ray = pupilRay(obs, e) else { return nil }
+            return gazeDirection(ray: ray, eyeball: c, radius: eyeballRadius)
+        }
+
         let maxSharpness = max(frames.map(\.sharpness).max() ?? 1, 1e-6)
         // How well a photo shows an eye: sharp, head-on and close, as the texture weights views.
         func score(_ obs: EyeObservation, _ e: Int) -> Float {
@@ -224,29 +257,98 @@ public enum FaceRegions {
             guard margin > 0.08 * size.y else { return 0 }
             return (0.25 + 0.75 * f.sharpness / maxSharpness) * pow(facing, 6) / (z * z)
         }
-        func widest(_ e: Int) -> Float {
-            let open = frontal.map { $0.openness[e] }.sorted()
-            return open.isEmpty ? 0 : open[min(open.count - 1, open.count * 9 / 10)]
+        // How far the phone was from straight ahead of the face (the head
+        // frame's +z), radians. The eyes look at the phone, so in a photo
+        // from below they are turned up, and on the model they stay turned up.
+        func offAxis(_ obs: EyeObservation) -> Float {
+            guard let f = byIndex[obs.frameIndex] else { return .pi }
+            let c = pose(f).columns.3
+            return acos(simd_clamp(simd_normalize(SIMD3(c.x, c.y, c.z) - mid).z, -1, 1))
         }
-        let wide = [widest(0), widest(1)]
-        // One moment for both eyes, so they look the same way: eyes open (close
-        // to their widest in this scan) and looking at the camera, the photo
-        // that shows the weaker-seen eye best. Relaxed step by step if no
+        let angles = Dictionary(frontal.map { ($0.frameIndex, offAxis($0)) }, uniquingKeysWith: { a, _ in a })
+        // Lids open wider when the eyes look up: compare photos from straight ahead.
+        let ahead = frontal.filter { angles[$0.frameIndex]! < 0.3 }
+        // The typical opening, not the widest, is what a blink falls short of.
+        func usualOpening(_ e: Int) -> Float {
+            let open = (ahead.count >= 5 ? ahead : frontal).map { $0.openness[e] }.sorted()
+            return open.isEmpty ? 0 : open[open.count / 2]
+        }
+        let usual = [usualOpening(0), usualOpening(1)]
+        // One moment for both eyes, so they look the same way: eyes open and
+        // looking straight ahead, the photo that shows the weaker-seen eye best. Relaxed step by step if no
         // photo qualifies.
+        let debug = ProcessInfo.processInfo.environment["HEADFORM_DEBUG_EYES"] != nil
+        func degrees(_ g: SIMD3<Float>) -> SIMD2<Float> { SIMD2(atan2(g.x, g.z), asin(simd_clamp(g.y, -1, 1))) * 180 / .pi }
+        /// Where the two eyes look on average, and how far apart, in degrees.
+        /// An eye's optical axis points a few degrees outward of what it
+        /// looks at, differently for everyone, so "apart" only means
+        /// something next to the usual value in this scan.
+        func pair(_ obs: EyeObservation) -> (mean: SIMD2<Float>, apart: SIMD2<Float>)? {
+            guard let l = gaze(obs, 0).map(degrees), let r = gaze(obs, 1).map(degrees) else { return nil }
+            return ((l + r) / 2, l - r)
+        }
+        let aparts = (ahead.count >= 5 ? ahead : frontal).compactMap { pair($0)?.apart }
+        func middle(_ a: [Float]) -> Float { a.isEmpty ? 0 : a.sorted()[a.count / 2] }
+        let usualApart = SIMD2(middle(aparts.map(\.x)), middle(aparts.map(\.y)))
         var best: (Int, Float)?
         for (open, maxGaze) in [(Float(0.85), Float(0.12)), (0.75, 0.18), (0, 1)] {
-            for obs in frontal where (0..<2).allSatisfy({ obs.openness[$0] >= open * wide[$0] && abs(obs.gaze[$0]) <= maxGaze }) {
-                let s = min(score(obs, 0), score(obs, 1))
+            for obs in frontal where (0..<2).allSatisfy({ obs.openness[$0] >= open * usual[$0] && abs(obs.gaze[$0]) <= maxGaze }) {
+                // Straight ahead of the face: the phone, and the pair of
+                // eyes; and the eyes in their usual relation to each other
+                // (not caught in the middle of a glance).
+                var off = angles[obs.frameIndex]! * angles[obs.frameIndex]!
+                if let p = pair(obs) {
+                    let apart = (p.apart - usualApart) * .pi / 180, mean = p.mean * .pi / 180
+                    off += simd_length_squared(mean) + 0.36 * simd_length_squared(apart)   // measured to a few degrees only
+                }
+                let s = min(score(obs, 0), score(obs, 1)) * exp(-off / (0.15 * 0.15))
+                if debug {
+                    let g = (0..<2).map { gaze(obs, $0).map(degrees) ?? .zero }
+                    FileHandle.standardError.write(Data(String(format: "eyes %d: phone %.1f deg off, gaze L %.1f %.1f R %.1f %.1f, open %.2f %.2f, score %.3g\n", obs.frameIndex,
+                        angles[obs.frameIndex]! * 57.3, g[0].x, g[0].y, g[1].x, g[1].y, obs.openness[0], obs.openness[1], s).utf8))
+                }
                 if s > (best?.1 ?? 0) { best = (obs.frameIndex, s) }
             }
             if best != nil { break }
         }
         guard let (reference, _) = best else { return [] }
+        let chosen = frontal.first { $0.frameIndex == reference }
         let regions = (0..<2).map { e in
             FaceRegion(name: e == 0 ? "left eye" : "right eye", center: eyes[e], across: across, up: up,
-                       forward: forward, radii: radii, referenceFrame: reference)
+                       forward: forward, radii: radii, referenceFrame: reference,
+                       gazeDegrees: chosen.flatMap { gaze($0, e) }.map(degrees),
+                       gazeApartDegrees: chosen.flatMap(pair).map { $0.apart - usualApart })
         }
         return regions
+    }
+
+    /// The point the pupil lines of sight have in common, or nil when they
+    /// come from too narrow a range of directions or don't agree on a point
+    /// behind the eye's surface (`start`: a first guess, 1 cm behind it).
+    static func eyeballCenter(rays: [(origin: SIMD3<Float>, direction: SIMD3<Float>)], start: SIMD3<Float>) -> SIMD3<Float>? {
+        guard rays.count >= 5 else { return nil }
+        var c = start
+        for _ in 0..<20 {
+            // A weak pull to the guess settles what a narrow range of views leaves open.
+            var a = matrix_identity_float3x3 * (0.05 * Float(rays.count)), b = a * start
+            for r in rays {
+                let m = matrix_identity_float3x3 - simd_float3x3(r.direction * r.direction.x, r.direction * r.direction.y, r.direction * r.direction.z)
+                let miss = simd_length(m * (c - r.origin))
+                let w = 1 / (1 + (miss / 0.0015) * (miss / 0.0015))   // glances elsewhere count little
+                a += m * w; b += (m * w) * r.origin
+            }
+            c = a.inverse * b
+        }
+        return simd_distance(c, start) < 0.008 ? c : nil
+    }
+
+    /// Direction an eye is turned to, from the line of sight through its pupil.
+    static func gazeDirection(ray: (origin: SIMD3<Float>, direction: SIMD3<Float>), eyeball c: SIMD3<Float>, radius: Float) -> SIMD3<Float> {
+        let t = dot(c - ray.origin, ray.direction)
+        let nearest = ray.origin + ray.direction * t
+        let miss = simd_distance(nearest, c)
+        let back = (radius * radius - miss * miss).squareRoot()
+        return simd_normalize((back.isFinite ? nearest - ray.direction * back : nearest) - c)
     }
 }
 
@@ -255,6 +357,7 @@ extension EyeReport {
     init(_ d: FaceRegions.EyeDetector, regions: [FaceRegion]) {
         self.init(photosChecked: d.photosChecked, photosWithEyes: d.photosWithEyes, detectionFailures: d.failures,
                   usedCPU: d.usedCPU, applied: !regions.isEmpty, referenceFrame: regions.first?.referenceFrame)
+        gazeDifferenceDegrees = regions.first?.gazeApartDegrees
         guard regions.isEmpty else { return }
         if d.photosWithEyes == 0, d.failures > 0 {
             reason = "face detection failed on \(d.failures) of \(d.photosChecked) photos (\(d.lastError ?? "unknown error"))"
@@ -373,7 +476,10 @@ extension FaceRegions {
                 p *= gain
                 let c = cellOf(positions[i])
                 if opening[k] > 0.7, let lowP = low(gp, c), let lowB = low(gb, c) {
-                    let strength = smoothRamp(1.0, 1.6, opening[k])
+                    // The photo's own shading in the middle, the skin's around it
+                    // toward the edge: the blend near the lids is a mix of
+                    // blinks and turned eyes, darker than the eye socket is.
+                    let strength = 1 - region.weight(positions[i])
                     let ratio = simd_clamp(lowB / simd_max(lowP, SIMD3(repeating: 1)),
                                            SIMD3(repeating: 0.7), SIMD3(repeating: 1.4))
                     p *= SIMD3(repeating: 1) + (ratio - 1) * strength

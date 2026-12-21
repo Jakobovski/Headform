@@ -77,7 +77,7 @@ public struct ColorAccumulator {
     ///   - quality: per-view multiplier, e.g. relative sharpness in 0...1.
     public mutating func add(mesh: ScanMesh, image: RGBAImage, imageIntrinsics k: SIMD4<Float>,
                              depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>,
-                             cameraToWorld: simd_float4x4, quality: Float) {
+                             cameraToWorld: simd_float4x4, quality: Float, distortion: LensDistortion? = nil) {
         let worldToCamera = cameraToWorld.inverse
         let eye = SIMD3(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z)
         let hasNormals = mesh.normals.count == mesh.vertexCount
@@ -96,7 +96,9 @@ public struct ColorAccumulator {
             let facing = hasNormals ? dot(mesh.normals[v], normalize(eye - p)) : 1
             guard facing > 0.2 else { continue }
 
-            let iu = k.x * pc.x / z + k.z, iv = -k.y * pc.y / z + k.w
+            var q = SIMD2(k.x * pc.x / z + k.z, -k.y * pc.y / z + k.w)
+            if let distortion { q = distortion.distortedPoint(q, size: SIMD2(Float(image.width), Float(image.height))) }
+            let iu = q.x, iv = q.y
             guard iu >= 1, iv >= 1, iu < Float(image.width - 1), iv < Float(image.height - 1) else { continue }
 
             let f2 = facing * facing
@@ -106,6 +108,7 @@ public struct ColorAccumulator {
                 if color.min() > 130 { continue }   // a window or bright wall, not the head
                 w *= 0.02
             }
+            if Self.besideNearer(depth, x: Int(du), y: Int(dv), z: z) { w *= 0.001 }
             sums[v] += color * w
             weights[v] += w
         }
@@ -126,6 +129,21 @@ public struct ColorAccumulator {
             }
         }
         return off >= 6
+    }
+
+    /// Whether something clearly nearer is a few pixels away: beside it the
+    /// photo may show that instead (the nose tip over the lip, from above).
+    static func besideNearer(_ depth: DepthFrame, x: Int, y: Int, z: Float) -> Bool {
+        let limit = max(0.01, 0.025 * z)
+        for dy in stride(from: -4, through: 4, by: 2) {
+            for dx in stride(from: -4, through: 4, by: 2) {
+                let u = x + dx, v = y + dy
+                guard u >= 0, v >= 0, u < depth.width, v < depth.height else { continue }
+                let d = depth.depth[v * depth.width + u]
+                if d > 0, d < z - limit { return true }
+            }
+        }
+        return false
     }
 
     /// Whether any photo saw vertex `v`.

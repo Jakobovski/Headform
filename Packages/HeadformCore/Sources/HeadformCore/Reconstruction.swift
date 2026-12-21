@@ -294,6 +294,16 @@ public enum Reconstruction {
 
             // Whole-head scans: track the head from the face around the back.
             var tracked: HeadTracking.Result?
+            // Debug: reuse poses written by HEADFORM_DUMP_POSES, to try later stages quickly.
+            if let path = env["HEADFORM_LOAD_POSES"], let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+               let saved = try? JSONDecoder().decode([String: [Float]].self, from: data) {
+                for (i, f) in frames.enumerated() {
+                    if let m = saved[String(f.index)].flatMap(simd_float4x4.init(flat:)) { poses[i] = m; use[i] = true } else { use[i] = false }
+                }
+                refinedCount = use.filter { $0 }.count
+                global = nil
+                options.refinePoses = false
+            } else
             if captureMode == "head", let g = global, let (lo, hi) = region, env["HEADFORM_HEAD_TRACKING"] != "0" {
                 tracked = try timed("align") {
                     try HeadTracking.track(frames: frames, regionMin: lo, regionMax: hi, fusion: options.fusion,
@@ -314,7 +324,7 @@ public enum Reconstruction {
             // Frame-by-frame alignment, unless the global refinement starts
             // from the recorded poses (face scans: the face anchor is steady,
             // and sequential ICP only adds drift there).
-            if tracked == nil, global?.start != "recorded" {
+            if tracked == nil, global?.start != "recorded", options.refinePoses == true {
                 let result = try timed("align") {
                     try PoseRefinement.refine(initialPoses: poses, settings: options.refinement,
                                               progress: { progress("Aligning frames", $0) }) { i in
@@ -509,7 +519,7 @@ public enum Reconstruction {
                                 imageIntrinsics: kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)),
                                 depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
                                 cameraToWorld: refinedPose[kf.index] ?? kf.cameraToWorldMatrix,
-                                quality: 0.25 + 0.75 * kf.sharpness / maxSharpness)
+                                quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, distortion: manifest.lensDistortion)
                     }
                     progress("Coloring", Double(i + 1) / Double(keyframes.count))
                 }
@@ -543,7 +553,14 @@ public enum Reconstruction {
         if let size = options.textureSize, options.colorize, !keyframes.isEmpty {
             if let target = options.texturedMeshTriangles, mesh.triangleCount > target {
                 progress("Simplifying", 0)
-                mesh = timed("simplify") { mesh.simplified(toTriangles: target) }
+                // Head frame: the face (from the ears forward) keeps finer triangles than hair and shirt.
+                let isHead = captureMode == "face" || captureMode == "head"
+                mesh = timed("simplify") {
+                    mesh.simplified(toTriangles: target, importance: isHead ? { p in
+                        let d = SIMD3(p.x / 0.085, (p.y + 0.01) / 0.12, min(0, p.z) / 0.03)
+                        return 1 + 24 * (1 - smoothRamp(0.8, 1.2, simd_length(d)))
+                    } : nil)
+                }
             }
             let atlas = timed("unwrap") { TextureAtlas.unwrap(mesh, size: size) }
             var textured = atlas.mesh
@@ -558,15 +575,22 @@ public enum Reconstruction {
                 let depth = try manifest.loadDepth(kf, in: folder)
                 let pose = refinedPose[kf.index] ?? kf.cameraToWorldMatrix
                 var gain = SIMD3<Float>.one
+                var gainMap: TextureBaker.GainMap?
                 if pass == 1, equalize, let image {
                     gain = TextureBaker.exposureGain(mesh: textured, image: image, imageIntrinsics: k, depth: depth,
                                                      depthIntrinsics: kf.depthIntrinsics(in: manifest),
                                                      cameraToWorld: pose, distortion: manifest.lensDistortion)
+                    if env["HEADFORM_GAIN_MAP"] != "0" {
+                        gainMap = TextureBaker.gainMap(mesh: textured, image: image, imageIntrinsics: k, depth: depth,
+                                                       depthIntrinsics: kf.depthIntrinsics(in: manifest),
+                                                       cameraToWorld: pose, distortion: manifest.lensDistortion, global: gain)
+                    }
                 }
                 baker.add(pass: pass, image: image, imageIntrinsics: k, imageSize: SIMD2(w, h),
                           depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
                           cameraToWorld: pose, distortion: manifest.lensDistortion,
-                          quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, gain: gain, frameIndex: kf.index)
+                          quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, gain: gain,
+                          gainMap: gainMap, frameIndex: kf.index)
             }
             try timed("bake") {
                 for (i, kf) in keyframes.enumerated() {
