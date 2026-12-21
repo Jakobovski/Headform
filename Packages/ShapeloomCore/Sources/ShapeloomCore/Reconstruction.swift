@@ -164,7 +164,9 @@ public enum Reconstruction {
                 if options.keepShoulders {
                     // Head frame: +y up, +z out of the face. Alignment still
                     // uses the head alone (refinement region is unchanged).
-                    options.cropMin = SIMD3(-0.28, -0.42, -0.20)
+                    // Face mode only sees the front, and anything further
+                    // back than the head's own crop is the chair or wall.
+                    options.cropMin = SIMD3(-0.28, -0.42, mode == "head" ? -0.20 : -0.13)
                     options.cropMax = SIMD3(0.28, 0.17, 0.17)
                     options.coarseExtent = 0.9   // the coarse pass must reach the shoulders
                 }
