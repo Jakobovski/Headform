@@ -19,7 +19,7 @@ import simd
 /// ("camera-to-head"), so for reconstruction the head stands still and the
 /// camera orbits it, exactly like walking around an object.
 ///
-/// Saved per depth frame (~15 to 30 Hz, whenever TrueDepth delivers): Float32
+/// Saved per depth frame (15 Hz, whenever TrueDepth delivers): Float32
 /// depth with its own calibrated intrinsics, and the pose. Sharp frames from
 /// new viewpoints are also saved as HEIC photos for coloring.
 final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
@@ -127,12 +127,23 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if mode != .face, ARFaceTrackingConfiguration.supportsWorldTracking { config.isWorldTrackingEnabled = true }
         config.maximumNumberOfTrackedFaces = 1
         config.isLightEstimationEnabled = false
-        // Prefer the highest-resolution color format for sharper photos.
-        if let best = ARFaceTrackingConfiguration.supportedVideoFormats
-            .max(by: { $0.imageResolution.width * $0.imageResolution.height < $1.imageResolution.width * $1.imageResolution.height }) {
-            config.videoFormat = best
-        }
+        if let best = bestVideoFormat(ARFaceTrackingConfiguration.supportedVideoFormats) { config.videoFormat = best }
         return config
+    }
+
+    /// TrueDepth depth arrives on every 4th camera frame at 60 fps (15 Hz)
+    /// but only every 5th at 30 fps (6 Hz), measured on an iPhone 16 Pro. More
+    /// depth frames average down the 1.5 to 2 mm per-frame noise, which
+    /// matters far more than photo resolution, so pick the fastest format.
+    /// Then prefer 4:3, where depth is 640x480 (16:9 formats crop it to
+    /// 640x360), then the most photo pixels.
+    static func bestVideoFormat(_ formats: [ARConfiguration.VideoFormat]) -> ARConfiguration.VideoFormat? {
+        func key(_ f: ARConfiguration.VideoFormat) -> (Int, Int, CGFloat) {
+            let r = f.imageResolution
+            let fourByThree = abs(r.width / max(r.height, 1) - 4.0 / 3.0) < 0.01 ? 1 : 0
+            return (f.framesPerSecond, fourByThree, r.width * r.height)
+        }
+        return formats.max { key($0) < key($1) }
     }
 
     /// Object mode: world-space point at the center of the screen when recording started.
