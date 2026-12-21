@@ -1,10 +1,14 @@
 import ShapeloomCore
+import SceneKit
 import SwiftUI
 import UIKit
 
 @MainActor
 final class ReconstructionJob: ObservableObject {
     @Published var mesh: ScanMesh?
+    /// Built off the main thread so opening a recording stays responsive.
+    @Published var scene: SCNScene?
+    @Published var isLoading = false
     @Published var files: [URL] = []
     @Published var report: ReconstructionReport?
     @Published var stage: String?
@@ -19,9 +23,15 @@ final class ReconstructionJob: ObservableObject {
         files = ["model.usdz", "model.glb", "model.ply", "model.obj", "model.stl"]
             .map { folder.appendingPathComponent($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+        isLoading = true
         Task.detached(priority: .userInitiated) {
             let mesh = try? MeshImporter.readPLY(folder.appendingPathComponent("model.ply"))
-            await MainActor.run { self.mesh = mesh }
+            let scene = mesh.map(MeshPreview.makeScene)
+            await MainActor.run {
+                self.scene = scene
+                self.mesh = mesh
+                self.isLoading = false
+            }
         }
     }
 
@@ -51,8 +61,10 @@ final class ReconstructionJob: ObservableObject {
                 let (mesh, report) = try Reconstruction.run(recording: recording.url, options: options, progress: progress)
                 let files = try Reconstruction.export(mesh, report: report, to: recording.reconstructionFolder)
                 BuildTime.record(seconds: Date().timeIntervalSince(started), for: recording)
+                let scene = MeshPreview.makeScene(mesh)
                 await MainActor.run {
                     UIApplication.shared.isIdleTimerDisabled = false
+                    self?.scene = scene
                     self?.mesh = mesh
                     self?.report = report
                     self?.files = files
@@ -100,10 +112,11 @@ enum BuildTime {
 
 private struct FullScreenModel: View {
     let mesh: ScanMesh
+    var scene: SCNScene?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        MeshPreview(mesh: mesh)
+        MeshPreview(mesh: mesh, scene: scene)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
                 Button {
@@ -136,9 +149,19 @@ struct RecordingDetailView: View {
 
     var body: some View {
         List {
+            if job.isLoading, job.mesh == nil {
+                Section {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading 3D model").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 340)
+                }
+            }
             if let mesh = job.mesh {
                 Section {
-                    MeshPreview(mesh: mesh)
+                    MeshPreview(mesh: mesh, scene: job.scene)
                         .frame(height: 340)
                         .listRowInsets(EdgeInsets())
                         .overlay(alignment: .bottomTrailing) {
@@ -217,7 +240,7 @@ struct RecordingDetailView: View {
         }
         .onAppear { job.loadExisting(recording) }
         .fullScreenCover(isPresented: $fullScreen) {
-            if let mesh = job.mesh { FullScreenModel(mesh: mesh) }
+            if let mesh = job.mesh { FullScreenModel(mesh: mesh, scene: job.scene) }
         }
     }
 }

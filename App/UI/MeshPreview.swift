@@ -5,6 +5,8 @@ import SwiftUI
 /// Interactive orbit preview of a reconstructed mesh with vertex colors.
 struct MeshPreview: UIViewRepresentable {
     let mesh: ScanMesh
+    /// A scene prepared ahead of time (off the main thread), if there is one.
+    var scene: SCNScene?
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView()
@@ -12,11 +14,14 @@ struct MeshPreview: UIViewRepresentable {
         view.autoenablesDefaultLighting = true
         view.backgroundColor = .secondarySystemBackground
         view.antialiasingMode = .multisampling4X
-        view.scene = Self.makeScene(mesh)
+        view.scene = scene ?? Self.makeScene(mesh)
         return view
     }
 
-    func updateUIView(_ view: SCNView, context: Context) {}
+    func updateUIView(_ view: SCNView, context: Context) {
+        // A rebuilt model arrives as a new scene.
+        if let scene, view.scene !== scene { view.scene = scene }
+    }
 
     static func makeScene(_ mesh: ScanMesh) -> SCNScene {
         let scene = SCNScene()

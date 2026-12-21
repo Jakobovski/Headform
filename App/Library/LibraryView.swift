@@ -29,8 +29,9 @@ struct LibraryView: View {
                     }
                 }
                 .onDelete { offsets in
-                    offsets.map { recordings[$0] }.forEach(RecordingStore.delete)
-                    reload()
+                    let doomed = offsets.map { recordings[$0] }
+                    recordings.remove(atOffsets: offsets)
+                    doomed.forEach(RecordingStore.delete)
                 }
             }
             .overlay {
@@ -85,7 +86,7 @@ struct LibraryView: View {
                 case .largeObject: LiDARCaptureView()
                 }
             }
-            .onAppear(perform: reload)
+            .onAppear { reload() }
             .onChange(of: path) { reload() }
             .refreshable { reload() }
         }
@@ -94,14 +95,21 @@ struct LibraryView: View {
     /// After a scan, go straight to the new recording so it can be built.
     private func openNewRecording() {
         let known = Set(recordings.map(\.url))
-        reload()
-        if let new = recordings.first(where: { !known.contains($0.url) }) {
-            path = [new]
+        reload { list in
+            if let new = list.first(where: { !known.contains($0.url) }) { path = [new] }
         }
     }
 
-    private func reload() {
-        recordings = RecordingStore.list()
-        built = Set(recordings.filter(\.hasReconstruction).map(\.url))
+    /// Reading every manifest takes a moment, so it happens off the main thread.
+    private func reload(then done: (([RecordingSummary]) -> Void)? = nil) {
+        Task {
+            let (list, ready) = await Task.detached(priority: .userInitiated) {
+                let list = RecordingStore.list()
+                return (list, Set(list.filter(\.hasReconstruction).map(\.url)))
+            }.value
+            recordings = list
+            built = ready
+            done?(list)
+        }
     }
 }
