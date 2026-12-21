@@ -198,9 +198,14 @@ public struct ColorAccumulator {
             }
             var change: Float = 0
             for i in 0..<photos where weight[i] > 0 {
-                let own: SIMD3<Float> = gains[i] * (weight[i] * Self.ownTone)
-                let total: Float = weight[i] * (1 + Self.ownTone)
-                let d: SIMD3<Float> = (pull[i] - own) / total
+                // One operation a line: CI's older compiler gives up on more.
+                let seen: Float = weight[i]
+                let keep: Float = seen * Self.ownTone
+                let now: SIMD3<Float> = gains[i]
+                let own: SIMD3<Float> = now * keep
+                let total: Float = seen + keep
+                let rest: SIMD3<Float> = pull[i] - own
+                let d: SIMD3<Float> = rest / total
                 gains[i] += d
                 change = max(change, simd_reduce_max(simd_abs(d)))
             }
