@@ -257,7 +257,10 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             cameraToHead = face.transform.inverse * frame.camera.transform
             if mode == .fullHead { headInWorld = face.transform }
         } else {
-            setGuidance(isRecording && mode == .fullHead
+            // While recording a face, losing sight of it at the end of a turn
+            // is expected: keep the current direction prompt.
+            if isRecording && mode == .face { return }
+            setGuidance(isRecording
                 ? "Move the phone more slowly so tracking can catch up."
                 : "I can't see your face. Hold the phone in front of you.")
             return

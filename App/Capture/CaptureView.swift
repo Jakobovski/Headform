@@ -93,7 +93,7 @@ struct CaptureView: View {
 
     private var statusText: String {
         if recorder.mode == .object { return "10–12 in · 25–30 cm" }
-        guard recorder.faceVisible, let d = recorder.distance else { return "No face" }
+        guard recorder.faceVisible, let d = recorder.distance else { return recorder.isRecording ? "Recording" : "No face" }
         return Distance.label(d)
     }
 
