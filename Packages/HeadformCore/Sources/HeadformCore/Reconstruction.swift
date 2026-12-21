@@ -169,6 +169,8 @@ public struct ReconstructionReport: Codable, Sendable {
     public var texelSizeMM: Float? = nil
     /// Eye regions and the photo each was painted from (nil: not found or off).
     public var faceRegions: [FaceRegion]? = nil
+    /// What the eye step found and did (nil when it was off or not run).
+    public var eyes: EyeReport? = nil
 }
 
 public enum Reconstruction {
@@ -435,6 +437,7 @@ public enum Reconstruction {
         let keyframes = manifest.frames.filter { $0.imageFile != nil && (refinedCount == nil || refinedPose[$0.index] != nil) }
         var textureInfo: (charts: Int, texelMM: Float, size: Int)?
         var regions: [FaceRegion] = []
+        var eyeReport: EyeReport?
         let findEyes = options.eyeRegions && (captureMode == "face" || captureMode == "head")
         #if canImport(ImageIO)
         if options.colorize, !keyframes.isEmpty {
@@ -442,14 +445,17 @@ public enum Reconstruction {
                 let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
                 var acc = ColorAccumulator(vertexCount: mesh.vertexCount)
                 var eyes: [EyeObservation] = []
+                #if canImport(Vision)
+                let detector = FaceRegions.EyeDetector()
+                #endif
                 for (i, kf) in keyframes.enumerated() {
                     try autoreleasepool {
                         guard let file = kf.imageFile,
                               let image = RGBAImage.load(folder.appendingPathComponent(file),
                                                          maxDimension: options.colorImageMaxDimension) else { return }
                         #if canImport(Vision)
-                        if findEyes, let obs = FaceRegions.observe(image, frameIndex: kf.index,
-                                                                   scale: Float(manifest.imageWidth) / Float(image.width)) {
+                        if findEyes, let obs = detector.observe(image, frameIndex: kf.index,
+                                                                 scale: Float(manifest.imageWidth) / Float(image.width)) {
                             eyes.append(obs)
                         }
                         #endif
@@ -470,6 +476,13 @@ public enum Reconstruction {
                     let pose = { (f: CaptureFrame) in refinedPose[f.index] ?? f.cameraToWorldMatrix }
                     regions = FaceRegions.locateEyes(observations: eyes, frames: keyframes, manifest: manifest, pose: pose,
                                                      depth: { try? manifest.loadDepth($0, in: folder) })
+                    #if canImport(Vision)
+                    let summary = EyeReport(detector, regions: regions)
+                    if let reason = summary.reason {
+                        FileHandle.standardError.write(Data("eyes: not painted from one photo, blended instead: \(reason)\n".utf8))
+                    }
+                    eyeReport = summary
+                    #endif
                     ColorAccumulator.paintRegions(regions, on: &mesh) { index in
                         guard let kf = keyframes.first(where: { $0.index == index }), let file = kf.imageFile,
                               let image = RGBAImage.load(folder.appendingPathComponent(file),
@@ -562,7 +575,8 @@ public enum Reconstruction {
             recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil,
             holes: holeReport,
             textureSize: textureInfo?.size, textureCharts: textureInfo?.charts, texelSizeMM: textureInfo?.texelMM,
-            faceRegions: regions.isEmpty ? nil : regions)
+            faceRegions: regions.isEmpty ? nil : regions,
+            eyes: eyeReport)
         if let path = env["HEADFORM_DUMP_POSES"] {
             var out: [String: [Float]] = [:]
             for (i, f) in frames.enumerated() where use[i] { out[String(f.index)] = poses[i].flatColumns }

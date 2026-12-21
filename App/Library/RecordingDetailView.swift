@@ -259,6 +259,11 @@ struct RecordingDetailView: View {
                     if let e = report.sizeErrorMM {
                         LabeledContent("Size error", value: String(format: "%.1f mm", e))
                     }
+                    if let eyes = report.eyes, !eyes.applied {
+                        Text("Eyes are blended from many photos, so they may look soft: no single clear photo of both eyes could be used.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
