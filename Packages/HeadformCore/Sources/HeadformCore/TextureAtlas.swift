@@ -77,7 +77,19 @@ public enum TextureAtlas {
         // chart (folds) are split off and re-charted until none are left.
         let totalArea = area.reduce(0, +)
         // Provisional texel size, only for overlap tests (packing fixes the real one).
-        let probe = max(sqrt(totalArea / Float(size * size) * 2.2), 1e-5) * 2
+        let probe = max(sqrt(totalArea / Float(size * size) * 2.2), 1e-5)
+        /// Surfaces further apart than this must not share a texel; closer
+        /// than this it is only ripples in the surface noise.
+        let apart: Float = 0.002
+        /// The cells of a triangle; for a sliver between their centers, the one it is in.
+        func forEachOwnCell(_ q: [SIMD2<Float>], _ body: (Int, Int) -> Void) {
+            var any = false
+            forEachCell(q[0], q[1], q[2]) { x, y in any = true; body(x, y) }
+            if !any {
+                let m = (q[0] + q[1] + q[2]) / 3
+                body(Int(m.x.rounded(.down)), Int(m.y.rounded(.down)))
+            }
+        }
         var chartOf = [Int32](repeating: -1, count: tCount)
         var charts: [[Int32]] = []
         var pending = Array(0..<Int32(tCount))
@@ -116,11 +128,10 @@ public enum TextureAtlas {
                     }
                     var cells: [Int64] = []
                     var clash = false
-                    forEachCell(q[0], q[1], q[2]) { x, y in
+                    forEachOwnCell(q) { x, y in
                         let key = Int64(x) << 32 | Int64(UInt32(bitPattern: Int32(y)))
-                        // Only real folds count (an ear over the cheek); tiny
-                        // ripples in the surface noise just share a texel.
-                        if let o = occupied[key], simd_distance(centroid[Int(o)], centroid[Int(t)]) > 0.004 { clash = true }
+                        // Only real folds count (an ear over the hair behind it).
+                        if let o = occupied[key], simd_distance(centroid[Int(o)], centroid[Int(t)]) > apart { clash = true }
                         cells.append(key)
                     }
                     if clash && round < 8 { leftover.append(t); continue }
@@ -147,7 +158,7 @@ public enum TextureAtlas {
                 return SIMD2(dot(p, u), dot(p, v)) / probe
             }
             var out: [Int64] = []
-            forEachCell(q[0], q[1], q[2]) { x, y in out.append(Int64(x) << 32 | Int64(UInt32(bitPattern: Int32(y)))) }
+            forEachOwnCell(q) { x, y in out.append(Int64(x) << 32 | Int64(UInt32(bitPattern: Int32(y)))) }
             return out
         }
         for _ in 0..<4 {
@@ -173,7 +184,7 @@ public enum TextureAtlas {
                     }
                     let mine = charts[c].map { ($0, cells($0, targetAxis)) }
                     let clash = mine.contains { t, keys in
-                        keys.contains { key in occupied[ti]![key].map { simd_distance(centroid[Int($0)], centroid[Int(t)]) > 0.003 } ?? false }
+                        keys.contains { key in occupied[ti]![key].map { simd_distance(centroid[Int($0)], centroid[Int(t)]) > apart } ?? false }
                     }
                     if clash { continue }
                     for (t, keys) in mine { for key in keys { occupied[ti]![key] = t } }
@@ -371,6 +382,37 @@ public enum TextureAtlas {
             all.color.append(SIMD3<UInt8>(c.rounded(.toNearestOrAwayFromZero)))
         }
         return all
+    }
+
+    /// Gives the empty rest of the image the colors nearest to it, coarsely:
+    /// JPEG compresses in blocks, and smaller copies of the texture average
+    /// over many texels, so a black background would draw dark seams.
+    public static func fillBackground(_ image: inout RGBAImage, filled: [Bool]) {
+        let cell = 8, w = (image.width + cell - 1) / cell, h = (image.height + cell - 1) / cell
+        var coarse = [SIMD4<Float>](repeating: .zero, count: w * h)
+        for y in 0..<image.height { for x in 0..<image.width where filled[y * image.width + x] {
+            let i = 4 * (y * image.width + x)
+            coarse[y / cell * w + x / cell] += SIMD4(Float(image.pixels[i]), Float(image.pixels[i + 1]), Float(image.pixels[i + 2]), 1)
+        } }
+        coarse = spread(coarse, w, h)
+        for y in 0..<image.height { for x in 0..<image.width where !filled[y * image.width + x] {
+            let c = coarse[y / cell * w + x / cell], i = 4 * (y * image.width + x)
+            guard c.w > 0 else { continue }
+            image.pixels[i] = UInt8(c.x / c.w); image.pixels[i + 1] = UInt8(c.y / c.w); image.pixels[i + 2] = UInt8(c.z / c.w)
+            image.pixels[i + 3] = 255
+        } }
+    }
+
+    /// Fills empty cells from ever coarser copies of the grid.
+    private static func spread(_ a: [SIMD4<Float>], _ w: Int, _ h: Int) -> [SIMD4<Float>] {
+        guard w > 1 || h > 1, a.contains(where: { $0.w == 0 }) else { return a }
+        let hw = (w + 1) / 2, hh = (h + 1) / 2
+        var half = [SIMD4<Float>](repeating: .zero, count: hw * hh)
+        for y in 0..<h { for x in 0..<w { half[y / 2 * hw + x / 2] += a[y * w + x] } }
+        half = spread(half, hw, hh)
+        var out = a
+        for y in 0..<h { for x in 0..<w where a[y * w + x].w == 0 { out[y * w + x] = half[y / 2 * hw + x / 2] } }
+        return out
     }
 
     /// Spreads colored texels outward into empty ones (chart padding), so
