@@ -24,6 +24,7 @@ OPTIONS
   --keep-ground      do not cut away the table or floor
   --keep-all         keep every piece, not just the scanned object
   --no-color         skip projecting photo colors
+  --no-align         use recorded poses as-is (skip ICP alignment)
 
 A dataset folder is any folder whose subfolders are recordings (each has a
 manifest.json). `bench` writes one result folder per recording plus
