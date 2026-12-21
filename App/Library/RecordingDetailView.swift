@@ -34,7 +34,7 @@ final class ReconstructionJob: ObservableObject {
         fraction = 0
         errorMessage = nil
         var options = ReconstructionOptions()
-        options.maxDimension = 320          // ~130 MB volume, comfortable on any recent iPhone
+        // Full detail, same as the Mac: faces fuse at 0.8 mm (about 390 MB of GPU memory).
         options.colorImageMaxDimension = 1440
         Task.detached(priority: .userInitiated) { [weak self, options] in
             var lastPercent = -1
