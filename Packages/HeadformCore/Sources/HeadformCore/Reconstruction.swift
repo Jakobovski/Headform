@@ -563,7 +563,9 @@ public enum Reconstruction {
         try MeshExporter.writeGLB(mesh, to: glb); urls.append(glb)
         #if canImport(ModelIO)
         let usdz = folder.appendingPathComponent("\(baseName).usdz")
-        if (try? MeshExporter.writeUSDZ(mesh, to: usdz)) != nil { urls.append(usdz) }
+        if (try? MeshExporter.writeUSDZ(mesh, to: usdz, textureURL: textureFile.map { folder.appendingPathComponent($0) })) != nil {
+            urls.append(usdz)
+        }
         #endif
         if let report {
             let encoder = JSONEncoder()

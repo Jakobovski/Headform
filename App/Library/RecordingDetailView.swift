@@ -20,22 +20,28 @@ final class ReconstructionJob: ObservableObject {
     func loadExisting(_ recording: RecordingSummary) {
         let folder = recording.reconstructionFolder
         guard recording.hasReconstruction, mesh == nil else { return }
-        files = ["model.usdz", "model.glb", "model.ply", "model.obj", "model.stl"]
+        files = ["model.usdz", "model.glb", "model.ply", "model.obj", "model.stl", "model.mtl", "model_texture.jpg"]
             .map { folder.appendingPathComponent($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         isLoading = true
         Task.detached(priority: .userInitiated) {
             let mesh = try? MeshImporter.readPLY(folder.appendingPathComponent("model.ply"))
             let scene = mesh.map(MeshPreview.makeScene)
+            let report = (try? Data(contentsOf: folder.appendingPathComponent("report.json")))
+                .flatMap { try? JSONDecoder().decode(ReconstructionReport.self, from: $0) }
             await MainActor.run {
                 self.scene = scene
                 self.mesh = mesh
+                if self.report == nil { self.report = report }
                 self.isLoading = false
             }
         }
     }
 
-    func run(_ recording: RecordingSummary, keepShoulders: Bool = false) {
+    /// Whether the model on screen has a photo texture.
+    var isDetailed: Bool { mesh?.texture != nil }
+
+    func run(_ recording: RecordingSummary, keepShoulders: Bool = false, detailed: Bool = false) {
         guard !isRunning else { return }
         stage = "Starting"
         startedAt = Date()
@@ -47,6 +53,8 @@ final class ReconstructionJob: ObservableObject {
         options.keepShoulders = keepShoulders
         // Full detail, same as the Mac: faces fuse at 0.8 mm (about 390 MB of GPU memory).
         options.colorImageMaxDimension = 1440
+        // Detailed: a 4096 x 4096 photo texture (about 0.2 mm per pixel on a face).
+        if detailed { options.textureSize = 4096 }
         Task.detached(priority: .userInitiated) { [weak self, options] in
             var lastPercent = -1
             let progress: Reconstruction.Progress = { stage, fraction in
@@ -61,7 +69,7 @@ final class ReconstructionJob: ObservableObject {
             do {
                 let (mesh, report) = try Reconstruction.run(recording: recording.url, options: options, progress: progress)
                 let files = try Reconstruction.export(mesh, report: report, to: recording.reconstructionFolder)
-                BuildTime.record(seconds: Date().timeIntervalSince(started), for: recording)
+                BuildTime.record(seconds: Date().timeIntervalSince(started), for: recording, detailed: detailed)
                 let scene = MeshPreview.makeScene(mesh)
                 await MainActor.run {
                     UIApplication.shared.isIdleTimerDisabled = false
@@ -89,19 +97,21 @@ enum BuildTime {
         (recording.captureMode ?? "").lowercased().contains("head")
     }
 
-    private static func key(_ recording: RecordingSummary) -> String {
-        "buildSecondsPerFrame." + (isHead(recording) ? "head" : "other")
+    private static func key(_ recording: RecordingSummary, detailed: Bool) -> String {
+        "buildSecondsPerFrame." + (isHead(recording) ? "head" : "other") + (detailed ? ".detailed" : "")
     }
 
-    static func estimate(for recording: RecordingSummary) -> TimeInterval {
-        let measured = UserDefaults.standard.double(forKey: key(recording))
-        let perFrame = measured > 0 ? measured : (isHead(recording) ? 0.4 : 0.2)
-        return 15 + perFrame * Double(recording.frameCount)
+    static func estimate(for recording: RecordingSummary, detailed: Bool = false) -> TimeInterval {
+        let measured = UserDefaults.standard.double(forKey: key(recording, detailed: detailed))
+        if measured > 0 { return 15 + measured * Double(recording.frameCount) }
+        // No detailed build timed yet: the fast build plus the texture (about 20 s).
+        if detailed { return estimate(for: recording) + 20 }
+        return 15 + (isHead(recording) ? 0.4 : 0.2) * Double(recording.frameCount)
     }
 
-    static func record(seconds: TimeInterval, for recording: RecordingSummary) {
+    static func record(seconds: TimeInterval, for recording: RecordingSummary, detailed: Bool = false) {
         guard recording.frameCount > 0 else { return }
-        UserDefaults.standard.set(max(seconds - 15, 1) / Double(recording.frameCount), forKey: key(recording))
+        UserDefaults.standard.set(max(seconds - 15, 1) / Double(recording.frameCount), forKey: key(recording, detailed: detailed))
     }
 
     static func describe(_ seconds: TimeInterval) -> String {
@@ -139,7 +149,7 @@ struct RecordingDetailView: View {
     private func remainingText(at date: Date) -> String {
         guard let started = job.startedAt else { return "" }
         let elapsed = date.timeIntervalSince(started)
-        var total = BuildTime.estimate(for: recording)
+        var total = BuildTime.estimate(for: recording, detailed: buildingDetailed)
         // Once there is real progress, trust it more than the guess.
         if job.fraction > 0.15, elapsed > 5 { total = elapsed / job.fraction }
         let left = total - elapsed
@@ -148,6 +158,9 @@ struct RecordingDetailView: View {
     @StateObject private var job = ReconstructionJob()
     @State private var fullScreen = false
     @AppStorage("keepShoulders") private var keepShoulders = false
+    /// The kind of build last chosen, shown as the main button.
+    @AppStorage("buildDetailed") private var preferDetailed = false
+    @State private var buildingDetailed = false
     @State private var name: String?
     @State private var renaming = false
     @State private var draftName = ""
@@ -202,10 +215,11 @@ struct RecordingDetailView: View {
                         }
                     }
                 } else {
-                    Button(job.mesh == nil ? "Build 3D model" : "Build again") { job.run(recording, keepShoulders: keepShoulders && isFaceOrHead) }
-                    Text("Takes \(BuildTime.describe(BuildTime.estimate(for: recording))) on this phone.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if job.mesh != nil {
+                        LabeledContent("Current model", value: job.isDetailed ? "Detailed (photo texture)" : "Fast (colored mesh)")
+                    }
+                    buildButton(detailed: false)
+                    buildButton(detailed: true)
                 }
                 if isFaceOrHead, !job.isRunning {
                     Toggle(isOn: $keepShoulders) {
@@ -221,7 +235,7 @@ struct RecordingDetailView: View {
                     Text(error).foregroundStyle(.red).font(.caption)
                 }
             } footer: {
-                Text("Fuses every depth frame on the GPU into a fine volume, builds a mesh, cleans it up and colors it from the sharpest photos. Keep the app open while it works.")
+                Text("Both fuse every depth frame into a fine mesh and fill small holes. Fast colors each point of the mesh; detailed also paints a high-resolution texture from the sharpest photos, so skin, eyebrows and eyes look like the photos. Building again replaces the current model. Keep the app open while it works.")
             }
 
             if let report = job.report {
@@ -279,6 +293,50 @@ struct RecordingDetailView: View {
         .fullScreenCover(isPresented: $fullScreen) {
             if let mesh = job.mesh { FullScreenModel(mesh: mesh, scene: job.scene) }
         }
+    }
+}
+
+extension RecordingDetailView {
+    @ViewBuilder
+    private func buildButton(detailed: Bool) -> some View {
+        let main = detailed == preferDetailed
+        Button {
+            preferDetailed = detailed
+            buildingDetailed = detailed
+            job.run(recording, keepShoulders: keepShoulders && isFaceOrHead, detailed: detailed)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(detailed ? "Build detailed" : "Build fast",
+                      systemImage: detailed ? "photo.artframe" : "bolt.fill")
+                    .font(.headline)
+                Text(detailed
+                     ? "Photo texture: sharp skin, brows and eyes. \(BuildTime.describe(BuildTime.estimate(for: recording, detailed: true)).capitalizedFirst)."
+                     : "Colored mesh, smaller files. \(BuildTime.describe(BuildTime.estimate(for: recording)).capitalizedFirst).")
+                    .font(.caption)
+                    .foregroundStyle(main ? .white.opacity(0.85) : .secondary)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(BuildButtonStyle(prominent: main))
+        .listRowSeparator(.hidden)
+    }
+}
+
+/// Filled for the kind of build last chosen, outlined for the other.
+private struct BuildButtonStyle: ButtonStyle {
+    let prominent: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .foregroundStyle(prominent ? Color.white : Color.accentColor)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(prominent ? Color.accentColor : Color.accentColor.opacity(0.1))
+            )
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

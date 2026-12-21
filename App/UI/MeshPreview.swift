@@ -2,7 +2,8 @@ import HeadformCore
 import SceneKit
 import SwiftUI
 
-/// Interactive orbit preview of a reconstructed mesh with vertex colors.
+/// Interactive orbit preview of a reconstructed mesh, with its photo
+/// texture when it has one, else its vertex colors.
 struct MeshPreview: UIViewRepresentable {
     let mesh: ScanMesh
     /// A scene prepared ahead of time (off the main thread), if there is one.
@@ -39,9 +40,20 @@ struct MeshPreview: UIViewRepresentable {
             semantic: .color, vectorCount: mesh.colors.count, usesFloatComponents: true,
             componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: 12)
         let element = SCNGeometryElement(indices: mesh.indices, primitiveType: .triangles)
-        let geometry = SCNGeometry(sources: [vertices, normals, colors], elements: [element])
         let material = SCNMaterial()
-        material.diffuse.contents = UIColor.white
+        let geometry: SCNGeometry
+        if let texture = mesh.texture?.cgImage, mesh.uvs.count == mesh.vertexCount {
+            // SceneKit puts v = 0 at the bottom of the image; glTF-style UVs at the top.
+            let uvs = SCNGeometrySource(textureCoordinates: mesh.uvs.map { CGPoint(x: CGFloat($0.x), y: CGFloat(1 - $0.y)) })
+            geometry = SCNGeometry(sources: [vertices, normals, uvs], elements: [element])
+            material.diffuse.contents = texture
+            material.diffuse.mipFilter = .linear
+            material.diffuse.wrapS = .clamp
+            material.diffuse.wrapT = .clamp
+        } else {
+            geometry = SCNGeometry(sources: [vertices, normals, colors], elements: [element])
+            material.diffuse.contents = UIColor.white
+        }
         material.lightingModel = .lambert   // no shiny highlights on skin
         geometry.materials = [material]
 

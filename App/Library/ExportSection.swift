@@ -14,6 +14,7 @@ struct ExportFormat: Identifiable {
         case "stl": return "STL · 3D printing"
         case "obj": return "OBJ · 3D software"
         case "ply": return "PLY · full detail"
+        case "jpg": return "Texture · JPG"
         default: return url.lastPathComponent
         }
     }
@@ -22,7 +23,8 @@ struct ExportFormat: Identifiable {
         case "usdz": return "Opens on any iPhone, iPad or Mac, in Messages, Mail and AR Quick Look. Best for sending to a friend."
         case "glb": return "For web viewers, Android, Windows 3D Viewer, Sketchfab and Blender."
         case "stl": return "For Cura, PrusaSlicer, Bambu Studio and other slicers. Units are millimeters, no color."
-        case "obj": return "For Blender, Maya, ZBrush and MeshLab, with vertex colors."
+        case "obj": return "For Blender, Maya, ZBrush and MeshLab, with vertex colors. For the photo texture too, share the .zip: it keeps the .mtl and texture beside the .obj."
+        case "jpg": return "The photo texture the OBJ and PLY point to. GLB and USDZ already have it inside."
         case "ply": return "Everything we captured: geometry, normals and colors. For MeshLab, CloudCompare and the Headform web viewer."
         default: return ""
         }
@@ -33,6 +35,7 @@ struct ExportFormat: Identifiable {
         case "glb": return "globe"
         case "stl": return "printer"
         case "obj": return "cube"
+        case "jpg": return "photo"
         default: return "cube.transparent"
         }
     }
@@ -43,8 +46,9 @@ struct ExportFormat: Identifiable {
 
     /// Order from most to least shareable.
     static func sorted(_ urls: [URL]) -> [ExportFormat] {
-        let order = ["usdz", "glb", "stl", "obj", "ply"]
-        return urls.map(ExportFormat.init).sorted {
+        let order = ["usdz", "glb", "stl", "obj", "ply", "jpg"]
+        // The .mtl only matters next to the .obj: it travels in the .zip.
+        return urls.filter { $0.pathExtension.lowercased() != "mtl" }.map(ExportFormat.init).sorted {
             (order.firstIndex(of: $0.ext) ?? 99) < (order.firstIndex(of: $1.ext) ?? 99)
         }
     }
@@ -135,7 +139,9 @@ struct ExportSection: View {
         let staging = fm.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)/\(safeName)")
         do {
             try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-            for url in files { try fm.copyItem(at: url, to: staging.appendingPathComponent("\(safeName).\(url.pathExtension)")) }
+            // Files keep their own names inside a folder named after the scan:
+            // the .obj, .mtl, .ply and texture refer to each other by name.
+            for url in files { try fm.copyItem(at: url, to: staging.appendingPathComponent(url.lastPathComponent)) }
             var coordinatorError: NSError?
             var result: URL?
             NSFileCoordinator().coordinate(readingItemAt: staging, options: .forUploading, error: &coordinatorError) { zipped in
