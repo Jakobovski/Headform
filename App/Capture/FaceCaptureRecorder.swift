@@ -279,7 +279,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     /// stored relative to the object's center (gravity-aligned, y up).
     private func handleObjectFrame(_ frame: ARFrame) {
         guard case .normal = frame.camera.trackingState else {
-            setGuidance(isRecording ? "Tracking lost. Hold still and point back at the object" : "Move slowly so tracking can catch up")
+            setGuidance(isRecording ? "Tracking lost. Hold still and point back at the object" : "Move very slowly so tracking can catch up")
             return
         }
         var d: Float?
@@ -333,15 +333,15 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         }
         if d < 0.22 { return "Too close. Move the phone back a little" }
         if d > 0.45 { return "Bring the phone a bit closer to the object" }
-        if !recording { return "Good distance. Tap record, then circle slowly around the object." }
-        if turnSpeed > 50 { return "Slow down a little" }
+        if !recording { return "Good distance. Make sure the whole object is visible on the screen, then tap record." }
+        if turnSpeed > 50 { return "Slow down, move very slowly" }
         let firstLap = Coverage.objectRegions.filter { c.count($0) < 1 }.count
         let secondLap = Coverage.objectRegions.filter { c.count($0) < 2 }.count
         if firstLap > 0 {
-            return firstLap > 6 ? "Now move the phone slowly around the object" : "Keep circling slowly, \(firstLap) more sides to go"
+            return firstLap > 6 ? "Now move the phone very slowly around the object" : "Keep circling very slowly, \(firstLap) more sides to go"
         }
         if secondLap > 0 {
-            return secondLap == 8 ? "That's one lap. Go around once more, slowly." : "Keep going on the second lap, \(secondLap) more sides"
+            return secondLap == 8 ? "That's one lap. Go around once more, very slowly." : "Keep going on the second lap, \(secondLap) more sides"
         }
         if c.count("top") < 1 { return "Now raise the phone and look down at it from above" }
         return "Got it all, twice around. Tap stop."
@@ -422,7 +422,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             return mode == .face ? "Nice, that's a good distance. Tap record when you're ready."
                                  : "Nice. Tap record, then keep your head still and move the phone around it."
         }
-        if turnSpeed > 70 { return "Slow down a little" }
+        if turnSpeed > 70 { return "Slow down, move very slowly" }
         switch mode {
         case .face:
             guard let (region, pass) = c.nextTarget(Coverage.faceRegions) else {
@@ -430,10 +430,10 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             }
             let again = pass > 1 ? " again" : ""
             let lead = pass > 1 && c.count("left") == 1 && region == "left"
-                ? "Great, that's one round. Let's do it all once more, slowly. " : ""
+                ? "Great, that's one round. Let's do it all once more, very slowly. " : ""
             switch region {
-            case "left": return lead + "Slowly turn your head to the left\(again)"
-            case "right": return "Now slowly to the right\(again)"
+            case "left": return lead + "Very slowly turn your head to the left\(again)"
+            case "right": return "Now very slowly to the right\(again)"
             case "up": return "Now tilt your chin up\(again)"
             default: return "And tilt your chin down\(again)"
             }
@@ -446,8 +446,8 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             }
             switch region {
             case "front": return "Start with the phone in front of your face"
-            case "left": return pass > 1 ? "Around to your left ear again" : "Keep your head still, and slowly move the phone around to your left ear"
-            case "back": return pass > 1 ? "Behind your head again" : "Keep going, slowly, around behind your head"
+            case "left": return pass > 1 ? "Around to your left ear again" : "Keep your head still, and very slowly move the phone around to your left ear"
+            case "back": return pass > 1 ? "Behind your head again" : "Keep going, very slowly, around behind your head"
             case "right": return pass > 1 ? "And over to your right ear" : "Now over to your right ear"
             default: return pass > 1 ? "Above your head one more time" : "Hold the phone above your head, looking down"
             }

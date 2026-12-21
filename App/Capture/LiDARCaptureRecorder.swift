@@ -23,7 +23,7 @@ final class LiDARCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate 
     @Published private(set) var depthFrameCount = 0
     @Published private(set) var photoCount = 0
     @Published private(set) var elapsed: TimeInterval = 0
-    @Published private(set) var trackingHint: String? = "Move the phone slowly to start tracking"
+    @Published private(set) var trackingHint: String? = "Move the phone very slowly to start tracking"
     @Published private(set) var centerDistance: Float?
     /// What to tell the user right now (shown on screen and spoken).
     @Published private(set) var guidance = "Point the camera at the object"
@@ -163,10 +163,10 @@ final class LiDARCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate 
             let yaw = atan2(v.x, v.z) * 180 / .pi + 180
             sectors.insert(Int(yaw / 45) % 8)
             text = sectors.count < 8
-                ? (sectors.count < 2 ? "Walk slowly around the object" : "Keep going around, \(8 - sectors.count) more sides")
+                ? (sectors.count < 2 ? "Walk very slowly around the object" : "Keep going around, \(8 - sectors.count) more sides")
                 : "That's all the way around. Get some shots from higher up, then tap stop."
         } else {
-            text = "Walk slowly around the object"
+            text = "Walk very slowly around the object"
         }
         if text != guidance { guidance = text }
     }
@@ -178,9 +178,9 @@ final class LiDARCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate 
         switch frame.camera.trackingState {
         case .normal: hint = nil
         case .notAvailable: hint = "Tracking unavailable"
-        case .limited(.excessiveMotion): hint = "Slow down"
+        case .limited(.excessiveMotion): hint = "Slow down, move very slowly"
         case .limited(.insufficientFeatures): hint = "Not enough detail or light"
-        case .limited(.initializing): hint = "Move the phone slowly to start tracking"
+        case .limited(.initializing): hint = "Move the phone very slowly to start tracking"
         case .limited(.relocalizing): hint = "Relocalizing"
         case .limited: hint = "Tracking limited"
         }
