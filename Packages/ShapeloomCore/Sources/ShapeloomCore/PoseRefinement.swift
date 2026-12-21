@@ -31,6 +31,11 @@ public enum PoseRefinement {
         public var bridgeMaxRMS: Float = 0.003
         public var bridgeMaxShift: Float = 0.015
         public var bridgeMaxAngle: Float = 0.1
+        /// World-space box (the head, in head-frame scans) that alignment
+        /// uses. Outside it, the surface may not move rigidly with the
+        /// subject: shoulders stay put while the head turns.
+        public var regionMin: SIMD3<Float>?
+        public var regionMax: SIMD3<Float>?
         public init() {}
     }
 
@@ -57,39 +62,29 @@ public enum PoseRefinement {
         guard n > 0 else { return Result(poses: [], accepted: [], score: [], rmsMM: []) }
 
         let debug = ProcessInfo.processInfo.environment["SHAPELOOM_DEBUG_ALIGN"] != nil
-        var model = PointModel(voxel: settings.modelVoxel)
+        var model = PointModel(voxel: settings.modelVoxel, regionMin: settings.regionMin, regionMax: settings.regionMax)
         let first = try loadFrame(0)
         let f0 = FrameMaps(depth: first.0, intrinsics: first.1, settings: settings)
         model.add(f0, pose: poses[0])
         accepted[0] = true
         scores[0] = 1
-        var lastGood = poses[0]
-        var keyPoses: [simd_float4x4] = [poses[0]]
 
-        for i in 1..<n {
-            let (depth, k) = try loadFrame(i)
-            let frame = FrameMaps(depth: depth, intrinsics: k, settings: settings)
-            guard frame.points.count >= settings.minInliers else {
-                poses[i] = poses[i - 1] * initialPoses[i - 1].inverse * initialPoses[i]
-                progress(Double(i + 1) / Double(n))
-                continue
-            }
+        /// Aligns frame `i` starting from `prior` (where the recorded motion
+        /// says it is, relative to an aligned neighbor) and the other
+        /// `candidates`. Accepts it into the model when it fits.
+        func attempt(_ i: Int, _ frame: FrameMaps, prior: simd_float4x4, candidates: [simd_float4x4],
+                     relocalize: Bool) -> Bool {
             model.prepare()
-
-            // Starting guesses: carry the last frame's correction forward with
-            // the recorded motion; the recorded pose itself; the last good pose.
-            var candidates = [poses[i - 1] * initialPoses[i - 1].inverse * initialPoses[i], initialPoses[i], lastGood]
-            var best = (pose: candidates[0], score: Float(-1), rms: Float(1))
-            for c in candidates {
+            var best = (pose: prior, score: Float(-1), rms: Float(1))
+            for c in [prior] + candidates {
                 let r = align(frame, model: model, start: c, levels: 1, settings: settings)
                 if r.score > best.score { best = r }
                 if r.score > 0.85 { break }
             }
-            if best.score < 0.6 {
+            if relocalize && best.score < 0.6 {
                 // Lost: try poses from earlier in the recording (relocalization).
                 let step = max(1, keyPoses.count / 16)
-                candidates = stride(from: 0, to: keyPoses.count, by: step).map { keyPoses[$0] }
-                for c in candidates {
+                for c in stride(from: 0, to: keyPoses.count, by: step).map({ keyPoses[$0] }) {
                     let r = align(frame, model: model, start: c, levels: 1, settings: settings)
                     if r.score > best.score { best = r }
                 }
@@ -97,27 +92,64 @@ public enum PoseRefinement {
             let refined = align(frame, model: model, start: best.pose, levels: 3, settings: settings)
             scores[i] = refined.score
             rmss[i] = refined.rms * 1000
-            let prior = poses[i - 1] * initialPoses[i - 1].inverse * initialPoses[i]
             let delta = prior.inverse * refined.pose
             let shift = length(SIMD3(delta.columns.3.x, delta.columns.3.y, delta.columns.3.z))
             let angle = acos(min(1, max(-1, (delta.columns.0.x + delta.columns.1.y + delta.columns.2.z - 1) / 2)))
             let strong = refined.score >= settings.minInlierRatio && refined.rms <= settings.maxRMS
             let bridged = refined.score >= settings.bridgeInlierRatio && refined.rms <= settings.bridgeMaxRMS
                 && shift <= settings.bridgeMaxShift && angle <= settings.bridgeMaxAngle
-            if strong || bridged {
-                poses[i] = refined.pose
-                accepted[i] = true
-                lastGood = refined.pose
-                model.add(frame, pose: refined.pose)
-                if i % 8 == 0 { keyPoses.append(refined.pose) }
+            guard strong || bridged else { return false }
+            poses[i] = refined.pose
+            accepted[i] = true
+            model.add(frame, pose: refined.pose)
+            return true
+        }
+        /// Frame `i`'s pose predicted from frame `j`'s by the recorded relative motion.
+        func predicted(_ i: Int, from j: Int) -> simd_float4x4 {
+            poses[j] * initialPoses[j].inverse * initialPoses[i]
+        }
+
+        // Pass 1, forward: each frame against the model of the frames before it.
+        var lastGood = poses[0]
+        var keyPoses: [simd_float4x4] = [poses[0]]
+        for i in 1..<n {
+            let (depth, k) = try loadFrame(i)
+            let frame = FrameMaps(depth: depth, intrinsics: k, settings: settings)
+            let prior = predicted(i, from: i - 1)
+            if frame.points.count >= settings.minInliers,
+               attempt(i, frame, prior: prior, candidates: [initialPoses[i], lastGood], relocalize: true) {
+                lastGood = poses[i]
+                if i % 8 == 0 { keyPoses.append(poses[i]) }
             } else {
-                poses[i] = poses[i - 1] * initialPoses[i - 1].inverse * initialPoses[i]
+                poses[i] = prior
             }
-            if debug {
-                FileHandle.standardError.write(String(format: "align %4d pts %6d score %.2f rms %.1fmm %@\n",
-                    i, frame.points.count, refined.score, refined.rms * 1000, accepted[i] ? "OK" : "--").data(using: .utf8)!)
+            if debug { log(1, i, frame.points.count) }
+            progress(Double(i + 1) / Double(n) * 0.6)
+        }
+
+        // Passes 2 and 3: retry rejected frames against the full model,
+        // forward then backward, growing inward from each aligned neighbor.
+        // A gap the forward pass couldn't cross is often reachable from its
+        // far side, and the model now covers what later frames saw.
+        for (pass, order) in [(2, Array(1..<n)), (3, Array((0..<(n - 1)).reversed()))] {
+            let step = pass == 2 ? -1 : 1
+            for i in order where !accepted[i] && accepted[i + step] {
+                let (depth, k) = try loadFrame(i)
+                let frame = FrameMaps(depth: depth, intrinsics: k, settings: settings)
+                guard frame.points.count >= settings.minInliers else { continue }
+                let prior = predicted(i, from: i + step)
+                _ = attempt(i, frame, prior: prior, candidates: [], relocalize: false)
+                if debug { log(pass, i, frame.points.count) }
             }
-            progress(Double(i + 1) / Double(n))
+            progress(pass == 2 ? 0.8 : 1)
+        }
+        // Rejected frames keep a pose chained from the nearest aligned frame
+        // (only used for diagnostics; they are not fused).
+        for i in 1..<n where !accepted[i] { poses[i] = predicted(i, from: i - 1) }
+
+        func log(_ pass: Int, _ i: Int, _ count: Int) {
+            FileHandle.standardError.write(String(format: "align %4d pts %6d score %.2f rms %.1fmm %@ pass %d\n",
+                i, count, scores[i], rmss[i], accepted[i] ? "OK" : "--", pass).data(using: .utf8)!)
         }
         return Result(poses: poses, accepted: accepted, score: scores, rmsMM: rmss)
     }
@@ -175,7 +207,14 @@ public enum PoseRefinement {
 
         struct Cell { var p: SIMD3<Float>; var n: SIMD3<Float>; var w: Float }
 
-        init(voxel: Float) { self.voxel = voxel }
+        let regionMin: SIMD3<Float>?
+        let regionMax: SIMD3<Float>?
+
+        init(voxel: Float, regionMin: SIMD3<Float>? = nil, regionMax: SIMD3<Float>? = nil) {
+            self.voxel = voxel
+            self.regionMin = regionMin
+            self.regionMax = regionMax
+        }
 
         mutating func add(_ frame: FrameMaps, pose: simd_float4x4) {
             // Normals from the frame grid, recomputed here in world space.
@@ -193,6 +232,7 @@ public enum PoseRefinement {
                 if dot(nrm, -p) < 0 { nrm = -nrm }
                 guard !nrm.x.isNaN else { continue }
                 let wp = r * p + t, wn = r * nrm
+                if let lo = regionMin, let hi = regionMax, any(wp .< lo) || any(wp .> hi) { continue }
                 let c = SIMD3<Int64>(Int64((wp.x / voxel).rounded(.down)), Int64((wp.y / voxel).rounded(.down)), Int64((wp.z / voxel).rounded(.down)))
                 let key = (c.x + 1 << 20) << 42 | (c.y + 1 << 20) << 21 | (c.z + 1 << 20)
                 if var cell = cells[key] {

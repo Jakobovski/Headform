@@ -56,6 +56,10 @@ public struct ReconstructionOptions: Sendable {
         // World tracking can lose track and relocalize centimeters away when
         // the phone is close to a table; align frames on the depth itself.
         if refinePoses == nil { refinePoses = true }
+        // Align on the object and the table around it (poses are relative
+        // to the object's center), not the whole room.
+        refinement.regionMin = SIMD3(-0.25, -0.2, -0.25)
+        refinement.regionMax = SIMD3(0.25, 0.3, 0.25)
     }
 
     public mutating func applyFacePreset(fullHead: Bool = false) {
@@ -72,6 +76,9 @@ public struct ReconstructionOptions: Sendable {
         // +z out of the face. Keep head and neck, drop shoulders and room.
         cropMin = SIMD3(-0.12, -0.17, fullHead ? -0.18 : -0.13)
         cropMax = SIMD3(0.12, 0.17, 0.17)
+        // Align on the head alone: the neck and shoulders don't turn with it.
+        refinement.regionMin = SIMD3(-0.12, -0.12, fullHead ? -0.18 : -0.13)
+        refinement.regionMax = SIMD3(0.12, 0.17, 0.17)
     }
 }
 
