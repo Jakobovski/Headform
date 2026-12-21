@@ -9,9 +9,17 @@ enum FakeHead {
         func bump(_ at: SIMD3<Float>, _ height: Float, _ width: Float) -> Float {
             height * exp(-simd_distance_squared(d, simd_normalize(at)) / (width * width))
         }
-        return 0.085 + 0.004 * sin(9 * d.x + 1) * cos(8 * d.y) + 0.004 * sin(10 * d.z + 2 * d.x)
-            + bump(SIMD3(0, -0.1, 1), 0.018, 0.25) + bump(SIMD3(1, 0, -0.1), 0.012, 0.2) + bump(SIMD3(-1, 0.05, -0.1), 0.012, 0.2)
-            + bump(SIMD3(0.4, 0.5, -1), 0.012, 0.3)
+        // In steps: as one expression this times out Xcode's type checker on CI.
+        let ripple: Float = 0.004 * sin(9 * d.x + 1) * cos(8 * d.y)
+        let ridge: Float = 0.004 * sin(10 * d.z + 2 * d.x)
+        let nose: Float = bump(SIMD3<Float>(0, -0.1, 1), 0.018, 0.25)
+        let rightEar: Float = bump(SIMD3<Float>(1, 0, -0.1), 0.012, 0.2)
+        let leftEar: Float = bump(SIMD3<Float>(-1, 0.05, -0.1), 0.012, 0.2)
+        let back: Float = bump(SIMD3<Float>(0.4, 0.5, -1), 0.012, 0.3)
+        var r: Float = 0.085
+        r += ripple + ridge
+        r += nose + rightEar + leftEar + back
+        return r
     }
 
     static let width = 160, height = 120
