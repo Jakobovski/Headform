@@ -31,6 +31,10 @@ public struct ReconstructionOptions: Sendable {
     public var residualFrameWeights = false
     public var colorize = true
     public var colorImageMaxDimension = 1920
+    /// Paint each eye (lids, lashes and a margin of skin) from one photo
+    /// with the eyes open and looking at the camera, instead of blending
+    /// every photo that saw it (see FaceRegion). Face and head scans.
+    public var eyeRegions = true
     /// Bake a photo texture of this size (texels per side) on top of the
     /// vertex colors; nil: vertex colors only.
     public var textureSize: Int?
@@ -163,6 +167,8 @@ public struct ReconstructionReport: Codable, Sendable {
     public var textureSize: Int? = nil
     public var textureCharts: Int? = nil
     public var texelSizeMM: Float? = nil
+    /// Eye regions and the photo each was painted from (nil: not found or off).
+    public var faceRegions: [FaceRegion]? = nil
 }
 
 public enum Reconstruction {
@@ -428,16 +434,25 @@ public enum Reconstruction {
         // Keyframes whose frame was rejected by alignment would paint the wrong colors.
         let keyframes = manifest.frames.filter { $0.imageFile != nil && (refinedCount == nil || refinedPose[$0.index] != nil) }
         var textureInfo: (charts: Int, texelMM: Float, size: Int)?
+        var regions: [FaceRegion] = []
+        let findEyes = options.eyeRegions && (captureMode == "face" || captureMode == "head")
         #if canImport(ImageIO)
         if options.colorize, !keyframes.isEmpty {
             try timed("color") {
                 let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
                 var acc = ColorAccumulator(vertexCount: mesh.vertexCount)
+                var eyes: [EyeObservation] = []
                 for (i, kf) in keyframes.enumerated() {
                     try autoreleasepool {
                         guard let file = kf.imageFile,
                               let image = RGBAImage.load(folder.appendingPathComponent(file),
                                                          maxDimension: options.colorImageMaxDimension) else { return }
+                        #if canImport(Vision)
+                        if findEyes, let obs = FaceRegions.observe(image, frameIndex: kf.index,
+                                                                   scale: Float(manifest.imageWidth) / Float(image.width)) {
+                            eyes.append(obs)
+                        }
+                        #endif
                         let depth = try manifest.loadDepth(kf, in: folder)
                         acc.add(mesh: mesh, image: image,
                                 imageIntrinsics: kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)),
@@ -451,6 +466,19 @@ public enum Reconstruction {
                 // Patched holes no photo saw take their color from the rim.
                 let unseen = filledVertices.filter { !acc.isObserved($0) }
                 if !unseen.isEmpty { HoleFilling.diffuseColors(&mesh, into: unseen) }
+                if findEyes {
+                    let pose = { (f: CaptureFrame) in refinedPose[f.index] ?? f.cameraToWorldMatrix }
+                    regions = FaceRegions.locateEyes(observations: eyes, frames: keyframes, manifest: manifest, pose: pose,
+                                                     depth: { try? manifest.loadDepth($0, in: folder) })
+                    ColorAccumulator.paintRegions(regions, on: &mesh) { index in
+                        guard let kf = keyframes.first(where: { $0.index == index }), let file = kf.imageFile,
+                              let image = RGBAImage.load(folder.appendingPathComponent(file),
+                                                         maxDimension: options.colorImageMaxDimension),
+                              let depth = try? manifest.loadDepth(kf, in: folder) else { return nil }
+                        return (image, kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)), depth,
+                                kf.depthIntrinsics(in: manifest), pose(kf), manifest.lensDistortion)
+                    }
+                }
             }
         }
         #if canImport(Metal)
@@ -463,6 +491,7 @@ public enum Reconstruction {
             var textured = atlas.mesh
             let texels = timed("rasterize") { TextureAtlas.rasterize(textured, size: size) }
             let baker = try TextureBaker(texels: texels, settings: options.texture)
+            baker.regions = regions
             let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
             let equalize = ProcessInfo.processInfo.environment["HEADFORM_EXPOSURE"] != "0"
             func view(_ kf: CaptureFrame, pass: Int, image: RGBAImage?) throws {
@@ -479,7 +508,7 @@ public enum Reconstruction {
                 baker.add(pass: pass, image: image, imageIntrinsics: k, imageSize: SIMD2(w, h),
                           depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
                           cameraToWorld: pose, distortion: manifest.lensDistortion,
-                          quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, gain: gain)
+                          quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, gain: gain, frameIndex: kf.index)
             }
             try timed("bake") {
                 for (i, kf) in keyframes.enumerated() {
@@ -532,7 +561,8 @@ public enum Reconstruction {
             untrackedFrameCount: untrackedCount > 0 ? untrackedCount : nil,
             recoveredFrameCount: untrackedCount > 0 ? (recoveredCount ?? 0) : nil,
             holes: holeReport,
-            textureSize: textureInfo?.size, textureCharts: textureInfo?.charts, texelSizeMM: textureInfo?.texelMM)
+            textureSize: textureInfo?.size, textureCharts: textureInfo?.charts, texelSizeMM: textureInfo?.texelMM,
+            faceRegions: regions.isEmpty ? nil : regions)
         if let path = env["HEADFORM_DUMP_POSES"] {
             var out: [String: [Float]] = [:]
             for (i, f) in frames.enumerated() where use[i] { out[String(f.index)] = poses[i].flatColumns }

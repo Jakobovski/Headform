@@ -184,7 +184,7 @@ struct CaptureView: View {
     private var helpText: String {
         switch recorder.mode {
         case .face:
-            return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then very slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Headform tells you out loud what to do next."
+            return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then very slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Start and finish facing the phone with your eyes open, looking at the camera: the eyes are painted from that moment. Headform tells you out loud what to do next."
         case .fullHead:
             return "This works best with a helper. Sit down and keep your head still. Have someone else hold the phone with the screen facing you, about 30 cm (1 ft) away, starting in front of your face. They tap record, then walk very slowly all the way around you: past one ear, behind your head, past the other ear, then above. Twice around. If you are alone, you can move the phone around your own head, but it is harder to keep steady. Listen for the voice."
         }

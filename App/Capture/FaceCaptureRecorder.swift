@@ -358,7 +358,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if d < near { return "A little farther away" }
         if d > far { return "Bring the phone a bit closer" }
         if !recording {
-            return mode == .face ? "Nice, that's a good distance. Tap record when you're ready."
+            return mode == .face ? "Nice, that's a good distance. Keep your eyes open and on the camera, and tap record when you're ready."
                                  : "Nice. Tap record, then keep the head still and move the phone slowly around it. It is easiest if someone else holds the phone."
         }
         if turnSpeed > 70 { return "Slow down, move very slowly" }

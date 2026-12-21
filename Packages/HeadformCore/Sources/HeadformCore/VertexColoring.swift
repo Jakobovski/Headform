@@ -110,6 +110,39 @@ public struct ColorAccumulator {
     /// Whether any photo saw vertex `v`.
     public func isObserved(_ v: Int) -> Bool { v < weights.count && weights[v] > 0 }
 
+    /// Repaints face regions (the eyes) from their reference photo, fading
+    /// into the blended colors toward each region's edge. `image(frame)`
+    /// loads a reference photo with its intrinsics, depth and pose.
+    public static func paintRegions(_ regions: [FaceRegion], on mesh: inout ScanMesh,
+                                    view: (Int) -> (image: RGBAImage, k: SIMD4<Float>, depth: DepthFrame,
+                                                    dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
+                                                    distortion: LensDistortion?)?) {
+        guard mesh.colors.count == mesh.vertexCount else { return }
+        for region in regions {
+            guard let v = view(region.referenceFrame) else { continue }
+            let worldToCamera = v.cameraToWorld.inverse
+            let size = SIMD2(Float(v.image.width), Float(v.image.height))
+            for i in 0..<mesh.vertexCount {
+                let r = region.weight(mesh.positions[i])
+                guard r > 0 else { continue }
+                let pc = worldToCamera * SIMD4(mesh.positions[i], 1)
+                let z = -pc.z
+                guard z > 0.05 else { continue }
+                let du = v.dk.x * pc.x / z + v.dk.z, dv = -v.dk.y * pc.y / z + v.dk.w
+                guard du >= 0, dv >= 0, du < Float(v.depth.width), dv < Float(v.depth.height) else { continue }
+                // No depth on the eye itself is normal (see TextureBaker); a different depth is not.
+                let measured = v.depth.depth[Int(dv) * v.depth.width + Int(du)]
+                if measured > 0, abs(measured - z) > max(0.01, 0.025 * z) { continue }
+                var q = SIMD2(v.k.x * pc.x / z + v.k.z, -v.k.y * pc.y / z + v.k.w)
+                if let d = v.distortion { q = d.distortedPoint(q, size: size) }
+                guard q.x >= 1, q.y >= 1, q.x < size.x - 1, q.y < size.y - 1 else { continue }
+                let c = SIMD3<Float>(mesh.colors[i]) * (1 - r) + v.image.sample(q.x, q.y) * r
+                let k = simd_clamp(c, SIMD3(repeating: 0), SIMD3(repeating: 255))
+                mesh.colors[i] = SIMD3(UInt8(k.x.rounded()), UInt8(k.y.rounded()), UInt8(k.z.rounded()))
+            }
+        }
+    }
+
     public func apply(to mesh: inout ScanMesh) {
         if mesh.colors.count != mesh.vertexCount {
             mesh.colors = Array(repeating: SIMD3(200, 200, 200), count: mesh.vertexCount)

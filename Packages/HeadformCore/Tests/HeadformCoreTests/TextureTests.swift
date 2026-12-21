@@ -202,5 +202,51 @@ final class TextureTests: XCTestCase {
         }
         XCTAssertGreaterThan(checked, 1000)
     }
+
+    /// Inside a face region only its reference photo paints, even where the
+    /// other photos are sharper or more head-on; outside, views blend as usual.
+    func testFaceRegionIsPaintedFromItsReferencePhotoAlone() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("no Metal device") }
+        let mesh = plane(size: 0.2, z: -0.3)
+        let atlas = TextureAtlas.unwrap(mesh, size: 256)
+        let texels = TextureAtlas.rasterize(atlas.mesh, size: 256)
+        let w = 160, h = 120
+        func solid(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> RGBAImage {
+            RGBAImage(width: w, height: h, pixels: (0..<(w * h)).flatMap { _ in [r, g, b, 255] })
+        }
+        let k = SIMD4<Float>(150, 150, Float(w) / 2, Float(h) / 2)
+        // The eye has no depth (as TrueDepth often measures on eyes); the rest of the card does.
+        var values = [Float](repeating: 0.3, count: w * h)
+        for y in 50..<70 { for x in 70..<90 { values[y * w + x] = 0 } }
+        let depth = DepthFrame(width: w, height: h, depth: values, confidence: [UInt8](repeating: 2, count: w * h))
+        let region = FaceRegion(name: "eye", center: SIMD3(0, 0, -0.3), across: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0),
+                                forward: SIMD3(0, 0, 1), radii: SIMD3(0.04, 0.03, 0.03), referenceFrame: 7)
+        XCTAssertEqual(region.weight(region.center), 1)
+        XCTAssertEqual(region.weight(region.center + SIMD3(0.041, 0, 0)), 0)
+        let baker = try TextureBaker(texels: texels, settings: TextureBaker.Settings())
+        baker.regions = [region]
+        let views: [(RGBAImage, Int, Float)] = [(solid(220, 20, 20), 7, 0.3), (solid(20, 20, 220), 8, 1), (solid(20, 20, 220), 9, 1)]
+        for pass in 0..<2 {
+            for (image, index, quality) in views {
+                baker.add(pass: pass, image: image, imageIntrinsics: k, imageSize: SIMD2(w, h), depth: depth,
+                          depthIntrinsics: k, cameraToWorld: matrix_identity_float4x4, distortion: nil,
+                          quality: quality, frameIndex: index)
+            }
+        }
+        var inside = 0, outside = 0
+        for (i, c) in baker.colors().enumerated() {
+            let p = texels.position[i]
+            let r = region.weight(p)
+            guard let c else { if r > 0.9 { XCTFail("eye texel unpainted") }; continue }
+            if r > 0.99 {
+                XCTAssertGreaterThan(c.x, 180, "the reference photo paints the eye"); XCTAssertLessThan(c.z, 60)
+                inside += 1
+            } else if r == 0, abs(p.x) < 0.09, abs(p.y) < 0.07 {
+                XCTAssertGreaterThan(c.z, 120, "outside the region the sharper views win")
+                outside += 1
+            }
+        }
+        XCTAssertGreaterThan(inside, 100); XCTAssertGreaterThan(outside, 1000)
+    }
     #endif
 }

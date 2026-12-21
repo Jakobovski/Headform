@@ -28,6 +28,7 @@ OPTIONS
   --no-fill          leave holes open (face scans fill small holes on the face,
                      whole-head scans close every hole, by default)
   --fill-holes face|head  use those hole-filling rules whatever the scan mode
+  --no-eye-regions   blend every photo on the eyes too (no single-photo eye regions)
   --texture          bake a photo texture (UV map) instead of only vertex colors
   --texture-size N   texture size in pixels per side (default 4096; implies --texture)
   --distortion-from R rectify depth with the lens distortion table of recording R
@@ -77,6 +78,7 @@ while i < args.count {
     case "--no-align": options.refinePoses = false
     case "--keep-shoulders": options.keepShoulders = true
     case "--no-fill": options.fillHoles = false
+    case "--no-eye-regions": options.eyeRegions = false
     case "--fill-holes":
         // face | head: force the face or whole-head hole-filling rules.
         let v = value()

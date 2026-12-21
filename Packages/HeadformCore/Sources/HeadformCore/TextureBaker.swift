@@ -46,7 +46,17 @@ public final class TextureBaker {
         var pass: UInt32
         var minFacing: Float
         var sigma: Float
+        var pad0: Float = 0
+        var referenceMask: UInt32 = 0
+        var regionCount: UInt32 = 0
+        var pad: UInt32 = 0
+        // Per region (up to 2): center, then across/up/forward with 1/radius in w.
+        var r0c = SIMD4<Float>.zero, r0x = SIMD4<Float>.zero, r0y = SIMD4<Float>.zero, r0z = SIMD4<Float>.zero
+        var r1c = SIMD4<Float>.zero, r1x = SIMD4<Float>.zero, r1y = SIMD4<Float>.zero, r1z = SIMD4<Float>.zero
     }
+
+    /// Regions painted from their reference photo (at most two: the eyes).
+    public var regions: [FaceRegion] = []
 
     public let count: Int
     public var settings: Settings
@@ -58,6 +68,8 @@ public final class TextureBaker {
     private let accum: MTLBuffer
     private let maxWeight: MTLBuffer
     private let reference: MTLBuffer
+    /// Face regions: the reference photo's color (rgb, 1), kept apart from the blend.
+    private let regionAccum: MTLBuffer
     private var pending: [MTLCommandBuffer] = []
 
     public enum BakeError: Error { case noMetalDevice, outOfMemory, shaderFailed(String) }
@@ -85,13 +97,15 @@ public final class TextureBaker {
         for c in texels.color { ref += [Float(c.x) / 255, Float(c.y) / 255, Float(c.z) / 255, 0] }
         guard let r = ref.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: max($0.count, 16), options: .storageModeShared) })
         else { throw BakeError.outOfMemory }
-        positions = p; normals = n; accum = a; maxWeight = m; reference = r
+        guard let ra = device.makeBuffer(length: max(count, 1) * 16, options: .storageModeShared) else { throw BakeError.outOfMemory }
+        memset(ra.contents(), 0, ra.length)
+        positions = p; normals = n; accum = a; maxWeight = m; reference = r; regionAccum = ra
     }
 
     /// Adds one view. Pass 0 needs no image (it only measures weights).
     public func add(pass: Int, image: RGBAImage?, imageIntrinsics k: SIMD4<Float>, imageSize: SIMD2<Int>,
                     depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
-                    distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one) {
+                    distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one, frameIndex: Int? = nil) {
         let w = imageSize.x, h = imageSize.y
         var u = Uniforms(worldToCamera: cameraToWorld.inverse, k: k, dk: dk,
                          eye: SIMD4(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z, 1),
@@ -101,6 +115,14 @@ public final class TextureBaker {
                          params: SIMD4(quality, settings.facingPower, settings.borderPixels, settings.keepRatio),
                          gain: SIMD4(gain, 1), count: UInt32(count), pass: UInt32(pass), minFacing: settings.minFacing,
                          sigma: settings.consensusSigma)
+        let rs = Array(regions.prefix(2))
+        u.regionCount = UInt32(rs.count)
+        for (i, r) in rs.enumerated() {
+            if r.referenceFrame == frameIndex { u.referenceMask |= 1 << UInt32(i) }
+            let c = SIMD4(r.center, 0), x = SIMD4(r.across, 1 / r.radii.x)
+            let y = SIMD4(r.up, 1 / r.radii.y), z = SIMD4(r.forward, 1 / r.radii.z)
+            if i == 0 { u.r0c = c; u.r0x = x; u.r0y = y; u.r0z = z } else { u.r1c = c; u.r1x = x; u.r1y = y; u.r1z = z }
+        }
         var lut: [Float] = [0, 0]
         if let d = distortion, d.lookupTable.count >= 2, d.center.count == 2, d.referenceSize.count == 2 {
             let size = SIMD2(Float(w), Float(h))
@@ -132,6 +154,7 @@ public final class TextureBaker {
         enc.setBuffer(lutBuf, offset: 0, index: 5)
         enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 6)
         enc.setBuffer(reference, offset: 0, index: 7)
+        enc.setBuffer(regionAccum, offset: 0, index: 8)
         enc.setTexture(texture, index: 0)
         let tg = MTLSize(width: min(256, pipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
         enc.dispatchThreads(MTLSize(width: max(count, 1), height: 1, depth: 1), threadsPerThreadgroup: tg)
@@ -150,9 +173,18 @@ public final class TextureBaker {
     public func colors() -> [SIMD3<Float>?] {
         waitUntilCompleted()
         let a = accum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
+        let ref = regionAccum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
+        let pos = positions.contents().bindMemory(to: Float.self, capacity: 3 * count)
         return (0..<count).map { i in
             let v = a[i]
-            return v.w > 0 ? SIMD3(v.x, v.y, v.z) / v.w * 255 : nil
+            let blend: SIMD3<Float>? = v.w > 0 ? SIMD3(v.x, v.y, v.z) / v.w * 255 : nil
+            // In a face region, crossfade from the reference photo to the blend.
+            guard !regions.isEmpty, ref[i].w > 0 else { return blend }
+            let p = SIMD3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2])
+            let r = regions.map { $0.weight(p) }.max() ?? 0
+            let photo = SIMD3(ref[i].x, ref[i].y, ref[i].z) * 255
+            guard let blend else { return photo }
+            return photo * r + blend * (1 - r)
         }
     }
 
@@ -209,7 +241,19 @@ public final class TextureBaker {
         uint pass;
         float minFacing;
         float sigma;
+        float pad0;
+        uint referenceMask;
+        uint regionCount;
+        uint pad;
+        float4 region[8];
     };
+
+    // 1 in a region's core, 0 outside it (FaceRegion.weight).
+    static float regionWeight(float3 p, constant float4* r) {
+        float3 d = p - r[0].xyz;
+        float l = length(float3(dot(d, r[1].xyz) * r[1].w, dot(d, r[2].xyz) * r[2].w, dot(d, r[3].xyz) * r[3].w));
+        return 1 - smoothstep(0.5, 1.0, l);
+    }
 
     kernel void bakeView(device const float* positions [[buffer(0)]],
                          device const float* normals [[buffer(1)]],
@@ -219,6 +263,7 @@ public final class TextureBaker {
                          device const float* lut [[buffer(5)]],
                          constant Uniforms& u [[buffer(6)]],
                          device const float4* reference [[buffer(7)]],
+                         device float4* regionAccum [[buffer(8)]],
                          texture2d<float> image [[texture(0)]],
                          uint id [[thread_position_in_grid]]) {
         if (id >= u.count) return;
@@ -230,11 +275,22 @@ public final class TextureBaker {
         float facing = dot(n, normalize(u.eye.xyz - p));
         if (facing < u.minFacing) return;
 
+        // Face regions: their reference photo is kept apart (regionAccum)
+        // and crossfaded with the blend when colors are read.
+        bool isReference = false;
+        for (uint i = 0; i < u.regionCount; i++) {
+            if (((u.referenceMask >> i) & 1) && regionWeight(p, &u.region[4 * i]) > 0) isReference = true;
+        }
+
         // Occlusion: the point must agree with what this frame measured.
+        // TrueDepth often measures nothing on the eye itself (the pupil and
+        // wet surface swallow the infrared); the reference photo still paints there.
         float du = u.dk.x * pc.x / z + u.dk.z, dv = -u.dk.y * pc.y / z + u.dk.w;
         if (du < 0 || dv < 0 || du >= float(u.depthSize.x) || dv >= float(u.depthSize.y)) return;
         float measured = depth[uint(dv) * u.depthSize.x + uint(du)];
-        if (!(measured > 0) || fabs(measured - z) > max(0.008, 0.02 * z)) return;
+        bool noDepth = !(measured > 0);
+        if (noDepth) { if (!isReference || u.pass == 0) return; }
+        else if (fabs(measured - z) > max(0.008, 0.02 * z)) return;
 
         // Pinhole projection, then where the lens actually put that point.
         float2 q = float2(u.k.x * pc.x / z + u.k.z, -u.k.y * pc.y / z + u.k.w);
@@ -262,13 +318,15 @@ public final class TextureBaker {
             maxWeight[id] = max(maxWeight[id], w);
             return;
         }
+        constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_edge);
+        if (isReference) regionAccum[id] = float4(image.sample(s, q).rgb * u.gain.rgb, 1);
+        if (noDepth) return;
         float best = maxWeight[id];
         if (best <= 0) return;
         float keep = u.params.w;
         float f = w / best;
         float wt = w * clamp((f - 0.6 * keep) / (0.4 * keep), 0.0, 1.0);
         if (wt <= 0) return;
-        constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_edge);
         float3 color = image.sample(s, q).rgb * u.gain.rgb;
         if (u.sigma > 0) {
             float3 d = color - reference[id].rgb;

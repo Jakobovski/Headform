@@ -46,7 +46,7 @@ public struct BuildProgress: Sendable {
         ("Fusing depth", 17, false),
         ("Building mesh", 3, false),
         ("Filling holes", 1.5, false),
-        ("Coloring", 4.5, false),
+        ("Coloring", 8, false),   // includes finding the eyes in every photo (Vision)
         ("Simplifying", 6, true),
         ("Texture: choosing views", 1.5, true),
         ("Texture: painting", 4, true),
