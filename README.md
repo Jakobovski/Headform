@@ -10,7 +10,7 @@
 
 **Headform** is a 3D scanner for faces and heads. It uses the Face ID camera
 on the front of your iPhone to record your face from every side, then builds a
-detailed, full-color 3D model right on the phone in about a minute.
+detailed, full-color 3D model right on the phone.
 
 It is free and open source, with no account and no cloud. Your scans stay on
 your iPhone unless you choose to share them.
@@ -46,10 +46,10 @@ your iPhone unless you choose to share them.
 - **Spoken guidance.** The app tells you out loud where to turn next and when
   to slow down, so you never need to look at the screen while scanning.
 - **Detailed models.** Hundreds of depth frames are aligned and merged into a
-  single surface with sub-millimeter resolution, colored from the sharpest photos.
-- **Fast or detailed.** Build fast for a colored mesh, or build detailed for a
-  high-resolution photo texture (about 0.2 mm per pixel) with sharp skin,
-  eyebrows and eyes. Each button shows how long it takes on your phone.
+  single surface with sub-millimeter resolution.
+- **Photo texture.** The sharpest photos are painted onto the model as a
+  high-resolution texture (about 0.2 mm per pixel on a face), so skin,
+  eyebrows and eyes look like the photos.
 - **Hole filling.** Whole-head scans come out closed and watertight, ready to
   print; face scans have small gaps on the face filled.
 - **Everything on your phone.** Recording, building and viewing all happen on
@@ -66,10 +66,10 @@ your iPhone unless you choose to share them.
 | USDZ | iPhone, iPad and Mac: Messages, Mail, AR Quick Look, Keynote |
 | GLB | Web viewers, Android, Windows 3D Viewer, Sketchfab, Blender |
 | STL | 3D printing (Cura, PrusaSlicer, Bambu Studio). Millimeters, no color |
-| OBJ | Blender, Maya, ZBrush, MeshLab, with vertex colors (detailed builds add an .mtl and the texture JPG) |
+| OBJ | Blender, Maya, ZBrush, MeshLab, with vertex colors, an .mtl and the texture JPG |
 | PLY | Full detail with normals and colors: MeshLab, CloudCompare |
 
-Detailed builds embed the photo texture in USDZ and GLB.
+USDZ and GLB have the photo texture built in.
 
 ## Requirements
 
@@ -106,7 +106,7 @@ connections. See the [privacy policy](PRIVACY.md).
    hole in a whole-head scan (a round cap for the crown, a flat one for the
    neck), only small ones on the face in a face scan.
 6. **Color.** Each point takes its color from the sharpest photos that see it
-   most directly. A detailed build also unwraps the mesh into a texture atlas
+   most directly. The build then unwraps the mesh into a texture atlas
    and paints every texel on the GPU from the few best photos of that spot:
    lens distortion corrected, hidden views rejected against their depth,
    exposure matched between photos, and highlights or blinks voted out.

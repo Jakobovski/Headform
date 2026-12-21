@@ -4,8 +4,7 @@
     python3 scripts/turntable.py MODEL.ply docs/images/scan-turntable.gif \
         --center=-0.008,0.02,-0.08 --radius 0.23
 
-MODEL.ply is a `headform reconstruct` result (model_texture.jpg beside it for
-Detailed builds). Needs macOS, Pillow and ffmpeg. --swing 80 turns side to
+MODEL.ply is a `headform reconstruct` result (with model_texture.jpg beside it). Needs macOS, Pillow and ffmpeg. --swing 80 turns side to
 side instead of all the way around; --shaded leaves the color off.
 """
 import argparse, math, pathlib, subprocess, tempfile

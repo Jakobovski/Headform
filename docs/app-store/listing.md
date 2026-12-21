@@ -73,6 +73,7 @@ Needs an iPhone with Face ID.
 **What's New (1.0.1):** (App Store Connect only shows this field if 1.0.0 was released first)
 
 Better models all around:
+• One build button. Every model now gets the high-resolution photo texture.
 • Whole-head scans line up all the way around, so ears, hair and the back of the head come out complete.
 • Eyes are sharp and look straight ahead.
 • Cleaner color around the nose.
@@ -120,7 +121,7 @@ Store Connect).
 >    tap the red record button, and follow the spoken prompts: turn your head
 >    slowly left and right, then tilt it up and down (about 30 seconds). Tap
 >    the button again to stop.
-> 2. Open the scan in the list and tap "Build 3D model" (a minute or two).
+> 2. Open the scan in the list and tap the build button (a few minutes).
 >    Then rotate and zoom the model, and export it with "Send this scan"
 >    (USDZ, STL, OBJ, PLY, GLB, or all as a .zip).
 >
