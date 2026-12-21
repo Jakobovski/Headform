@@ -3,9 +3,9 @@
 #
 #   scripts/pull-recordings.sh [destination]   (default: ./dataset)
 #
-# Needs Xcode 15+ (devicectl) and a development build of Shapeloom on the
+# Needs Xcode 15+ (devicectl) and a development build of Headform on the
 # phone. Without Xcode, use Finder instead: select the iPhone, open the Files
-# tab, and drag the Shapeloom › Recordings folder out.
+# tab, and drag the Headform › Recordings folder out.
 set -euo pipefail
 DEST="${1:-dataset}"
 BUNDLE_ID="${BUNDLE_ID:-com.minskylabs.headform}"
