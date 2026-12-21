@@ -398,14 +398,9 @@ public enum HoleFilling {
 
     /// Colors vertices by diffusing the colors around them inward, one
     /// connected patch at a time. `notFrom`: vertices without a color yet.
-    /// `keepLoose`: patches mostly not bordered by known colors keep their own
-    /// (the end of a bare arm shouldn't turn the color of the sleeve).
-    /// Returns the vertices of those.
-    @discardableResult
-    static func diffuseColors(_ mesh: inout ScanMesh, into vertices: [Int], notFrom: [Int] = [], keepLoose: Bool = false) -> [Int] {
+    static func diffuseColors(_ mesh: inout ScanMesh, into vertices: [Int], notFrom: [Int] = []) {
         let (offsets, neighbors) = mesh.vertexAdjacency()
         var state = [UInt8](repeating: 0, count: mesh.vertexCount)   // 1: to color, 2: put in a patch
-        var loose: [Int] = []
         for v in notFrom { state[v] = 3 }
         for v in vertices { state[v] = 1 }
         for start in vertices where state[start] == 1 {
@@ -419,14 +414,11 @@ public enum HoleFilling {
                     if state[u] == 0 { rim.insert(u) } else if state[u] == 1 { state[u] = 2; patch.append(u) }
                 }
             }
-            // A round patch of n vertices has some 3.5 sqrt(n) around it.
-            if keepLoose, Float(rim.count) < 1.75 * Float(patch.count).squareRoot() { loose += patch; continue }
             var color = [Int: SIMD3<Float>]()
             for v in rim { color[v] = SIMD3<Float>(mesh.colors[v]) }
             if patch.count > 1000, rim.count > 100 { dropOddColors(&color) }
             diffuse(&mesh, into: patch, from: color, offsets: offsets, neighbors: neighbors)
         }
-        return loose
     }
 
     /// Leaves out what is unlike most of a large patch's rim: a bare arm at

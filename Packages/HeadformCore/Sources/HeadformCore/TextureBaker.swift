@@ -211,16 +211,7 @@ public final class TextureBaker {
         let a = accum.contents().bindMemory(to: SIMD4<Float>.self, capacity: count)
         let ref = regionAccum.contents().bindMemory(to: SIMD4<Float16>.self, capacity: count)
         let pos = positions.contents().bindMemory(to: Float.self, capacity: 3 * count)
-        let best = maxWeight.contents().bindMemory(to: Float.self, capacity: count)
-        let usual = reference.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: count)
-        // The all-view average has a small say too: next to nothing where the
-        // photos agree with it, but enough to outvote a lone photo that doesn't.
-        let say: Float = settings.consensusSigma > 0 ? 0.03 : 0
-        func blend(_ i: Int) -> SIMD3<Float>? {
-            guard a[i].w > 0 else { return nil }
-            let w = say * best[i], u = SIMD3(Float(usual[i].x), Float(usual[i].y), Float(usual[i].z))
-            return (SIMD3(a[i].x, a[i].y, a[i].z) * 255 + u * w) / (a[i].w + w)
-        }
+        func blend(_ i: Int) -> SIMD3<Float>? { a[i].w > 0 ? SIMD3(a[i].x, a[i].y, a[i].z) / a[i].w * 255 : nil }
         // In a face region, crossfade from the (color-matched) reference photo to the blend.
         let inside = regions.isEmpty ? [] : (0..<count).filter { ref[$0].w > 0 }
         let mixed = FaceRegions.composite(regions, positions: inside.map { SIMD3(pos[3 * $0], pos[3 * $0 + 1], pos[3 * $0 + 2]) },

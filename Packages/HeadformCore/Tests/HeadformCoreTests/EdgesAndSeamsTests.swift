@@ -200,6 +200,22 @@ final class EdgesAndSeamsTests: XCTestCase {
         XCTAssertEqual(NoisySurface.awayFromFace(SIMD3<Float>(0, 0.18, -0.08)), 1)
     }
 
+    // MARK: Filling in
+
+    /// A large missing back in a blue shirt, with a bare arm along some of
+    /// its rim: the arm must not tint the whole of it.
+    func testABareArmDoesNotTintTheFilledBack() {
+        var mesh = card()
+        let shirt = SIMD3<UInt8>(40, 60, 80), skin = SIMD3<UInt8>(220, 160, 130)
+        mesh.colors = mesh.positions.map { $0.x > 0.074 ? skin : shirt }
+        let missing = mesh.positions.indices.filter { abs(mesh.positions[$0].x) < 0.075 && abs(mesh.positions[$0].y) < 0.035 }
+        for v in missing { mesh.colors[v] = SIMD3<UInt8>(200, 200, 200) }
+        HoleFilling.diffuseColors(&mesh, into: missing)
+        for v in missing {
+            XCTAssertLessThan(abs(Int(mesh.colors[v].x) - 40), 12)
+        }
+    }
+
     // MARK: The texture image
 
     func testTheEmptyRestOfTheTextureTakesTheColorsAroundIt() {

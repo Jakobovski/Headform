@@ -615,9 +615,8 @@ public enum Reconstruction {
                 let unsure = (options.fillHoles == false ? filledVertices : Array(0..<mesh.vertexCount)).filter { !trusted[$0] }
                 // First what was seen badly, from what was seen well; then what was not seen at all.
                 let (poor, unseen) = (unsure.filter { acc.isObserved($0) }, unsure.filter { !acc.isObserved($0) })
-                var loose: [Int] = []
-                if !poor.isEmpty { loose = HoleFilling.diffuseColors(&mesh, into: poor, notFrom: unseen, keepLoose: true) }
-                if !unseen.isEmpty { HoleFilling.diffuseColors(&mesh, into: unseen, notFrom: loose) }
+                if !poor.isEmpty { HoleFilling.diffuseColors(&mesh, into: poor, notFrom: unseen) }
+                if !unseen.isEmpty { HoleFilling.diffuseColors(&mesh, into: unseen) }
                 if findEyes {
                     let pose = { (f: CaptureFrame) in refinedPose[f.index] ?? f.cameraToWorldMatrix }
                     regions = FaceRegions.locateEyes(observations: eyes, frames: keyframes, manifest: manifest, pose: pose,

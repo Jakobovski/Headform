@@ -91,6 +91,15 @@ final class TextureTests: XCTestCase {
         assertNoOverlap(atlas.mesh, size: 256)
     }
 
+    func testSurfacesAFewMillimetersApartDontShareTexels() {
+        // The crease behind an ear: what is painted on one side must not show on the other.
+        var mesh = plane(size: 0.1, z: 0)
+        append(&mesh, plane(size: 0.04, z: 0.004))
+        let atlas = TextureAtlas.unwrap(mesh, size: 1024)
+        XCTAssertGreaterThanOrEqual(atlas.chartCount, 2)
+        assertNoOverlap(atlas.mesh, size: 1024)
+    }
+
     /// UVs follow glTF: origin at the image's top left, v grows down the
     /// rows. The texel a vertex's UV points at must hold that vertex's
     /// surface point, and every exporter must turn that into its own format's
