@@ -32,7 +32,7 @@ final class BuildEstimateTests: XCTestCase {
         // A face scan: no frame-by-frame alignment, so it starts at 0, not 20%.
         XCTAssertEqual(p.update(stage: "Refining alignment", fraction: 0), 0, accuracy: 1e-9)
         let mid = p.update(stage: "Refining alignment", fraction: 0.5)
-        XCTAssertEqual(mid, 22.0 / 86.0, accuracy: 0.01)
+        XCTAssertEqual(mid, 22.0 / 89.5, accuracy: 0.01)
         // Recovery runs alignment's last round again: never goes back.
         p.update(stage: "Recovering turned-away frames", fraction: 1)
         let before = p.fraction
