@@ -21,7 +21,7 @@ targets:
       properties:
         CFBundleDisplayName: Shapeloom
         CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "2"
+        CFBundleVersion: "3"
         NSCameraUsageDescription: Shapeloom uses the TrueDepth camera (front) and the LiDAR camera (rear) to record depth and photos of what you scan, so it can build a 3D model. Everything stays on your iPhone.
         ITSAppUsesNonExemptEncryption: false
         UIRequiredDeviceCapabilities: [arkit, metal, front-facing-camera]

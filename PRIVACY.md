@@ -44,8 +44,13 @@ makes no network connections. A scan leaves your iPhone only when you share or
 export it yourself (for example with the Share button, AirDrop, Files or the
 Mac tool), and it then goes only where you send it.
 
-We do not sell, share or transfer any data to third parties, because we never
-receive any.
+**Send Feedback** opens an email in your own mail app, addressed to
+hello@minskylabs.com. Nothing is sent unless you press Send there. If you
+leave "include details" on, the email also contains your iPhone model, iOS
+version and app version, which you can see and edit before sending.
+
+We do not sell or share any data with third parties. The only data we ever
+receive is what you choose to email us.
 
 ## Children
 
@@ -60,5 +65,5 @@ https://github.com/Jakobovski/Shapeloom
 
 ## Contact
 
-Questions or concerns: open an issue at
+Questions or concerns: email hello@minskylabs.com or open an issue at
 https://github.com/Jakobovski/Shapeloom/issues

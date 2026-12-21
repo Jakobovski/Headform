@@ -83,7 +83,9 @@ Answer **"No, we do not collect data from this app."** Apple defines
 "collect" as transmitting data off the device in a way that the developer or
 third parties can access it. Shapeloom has no network code; everything is
 processed and stored on the device, and sharing is only done by the user.
-Result on the store page: **Data Not Collected**.
+Result on the store page: **Data Not Collected**. Send Feedback only opens
+an email the user writes and sends from their own mail app, which Apple does
+not count as the app collecting data.
 
 Tracking: **No**. Privacy manifest: `App/PrivacyInfo.xcprivacy` (no tracking,
 no collected data, UserDefaults reason CA92.1).
