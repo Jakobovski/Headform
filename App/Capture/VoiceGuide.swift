@@ -3,16 +3,15 @@ import AVFoundation
 /// Speaks capture guidance ("Bring the phone closer", "Turn left") so you
 /// don't need to read the screen while turning your head.
 @MainActor
-final class VoiceGuide: ObservableObject {
+final class VoiceGuide: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var lastSpoken: String?
-    private var lastTime = Date.distantPast
+    /// When the last phrase finished playing.
+    private var lastEnd = Date.distantPast
     private var pending: String?
     private var timer: Timer?
-    /// Minimum gap between phrases, so instructions don't pile up.
-    /// Measured from the start of the last phrase, so it covers speaking
-    /// time (about 2 s) plus a comfortable pause.
-    private let minimumGap: TimeInterval = 5.5
+    /// Silence between the end of one phrase and the start of the next.
+    private let pauseAfterPhrase: TimeInterval = 2.0
 
     /// The most natural English voice installed: Premium, then Enhanced, then
     /// the default. Premium voices are free downloads in Settings ›
@@ -40,25 +39,42 @@ final class VoiceGuide: ObservableObject {
         return english.max { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
-    init() {
+    override init() {
+        super.init()
+        synthesizer.delegate = self
         // Speak even with the ringer switch on silent, ducking other audio.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
     }
 
     func say(_ text: String) {
         guard text != lastSpoken else { pending = nil; return }
+        // Only the latest pending phrase is spoken.
         pending = text
-        let wait = minimumGap - Date().timeIntervalSince(lastTime)
-        if wait <= 0 && !synthesizer.isSpeaking {
-            flush()
-        } else if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: max(wait, 0.5), repeats: false) { [weak self] _ in
-                Task { @MainActor in
-                    self?.timer = nil
-                    self?.flush()
-                }
+        if synthesizer.isSpeaking { return }   // didFinish schedules the next one
+        scheduleFlush()
+    }
+
+    private func scheduleFlush() {
+        guard pending != nil, timer == nil else { return }
+        let wait = pauseAfterPhrase - Date().timeIntervalSince(lastEnd)
+        if wait <= 0 { flush(); return }
+        timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.timer = nil
+                self?.flush()
             }
         }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            self.lastEnd = Date()
+            self.scheduleFlush()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.lastEnd = Date() }
     }
 
     func stop() {
@@ -70,13 +86,9 @@ final class VoiceGuide: ObservableObject {
 
     private func flush() {
         guard let text = pending else { return }
-        if synthesizer.isSpeaking {
-            say(text)
-            return
-        }
+        if synthesizer.isSpeaking { return }   // didFinish will retry
         pending = nil
         lastSpoken = text
-        lastTime = Date()
         try? AVAudioSession.sharedInstance().setActive(true)
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
