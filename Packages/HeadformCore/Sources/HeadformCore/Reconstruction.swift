@@ -34,6 +34,8 @@ public struct ReconstructionOptions: Sendable {
     public var hairTruncation: Float = 0.016
     /// How much the coarse volume counts against the fine one, in fused weight.
     public var hairStrength: Float = 2
+    /// Whole-head scans: smooth the shape where it is somewhat uneven (a hairline).
+    public var calmNoise: NoisySurface.Settings? = NoisySurface.Settings()
     /// Weight each frame by how well it fits the global model.
     public var residualFrameWeights = false
     public var colorize = true
@@ -523,6 +525,7 @@ public enum Reconstruction {
         let voxel = max(side / Float(options.maxDimension), options.minVoxelSize)
         let dim = Int((side / voxel).rounded(.up))
         let origin = (lo + hi) / 2 - Float(dim) * voxel / 2
+        var noise: NoisySurface.Map?
         var mesh = try timed("fine") { () throws -> ScanMesh in
             let fine = try MetalTSDFVolume(dimension: dim, voxelSize: voxel, origin: origin,
                                            truncation: max(voxel * options.truncationVoxels, options.truncationFloor), settings: options.fusion)
@@ -540,6 +543,9 @@ public enum Reconstruction {
                 fine.fillIn(from: hair, strength: env["HEADFORM_HAIR_STRENGTH"].flatMap(Float.init) ?? options.hairStrength, minCoarseWeight: options.minWeight)
             }
             progress("Building mesh", 0)
+            if let calm = options.calmNoise, captureMode == "head" || captureMode == "face" {
+                noise = fine.calmNoise(minWeight: options.minWeight, settings: calm, reshape: captureMode == "head", allow: NoisySurface.awayFromFace)
+            }
             return fine.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }
         }
 
@@ -567,12 +573,15 @@ public enum Reconstruction {
         let keyframes = manifest.frames.filter { $0.imageFile != nil && refinedPose[$0.index] != nil }
         var textureInfo: (charts: Int, texelMM: Float, size: Int)?
         var regions: [FaceRegion] = []
+        /// Per photo, where its depth ends (a bit per pixel).
+        var edges: [Int: DepthEdges] = [:]
         var eyeReport: EyeReport?
         let findEyes = options.eyeRegions && (captureMode == "face" || captureMode == "head")
         #if canImport(ImageIO)
         if options.colorize, !keyframes.isEmpty {
             try timed("color") {
                 let maxSharpness = max(keyframes.map(\.sharpness).max() ?? 1, 1e-6)
+                let curls = noise.map { map in mesh.positions.map { map.at($0) > 0.5 } }
                 var acc = ColorAccumulator(vertexCount: mesh.vertexCount)
                 var eyes: [EyeObservation] = []
                 #if canImport(Vision)
@@ -590,17 +599,23 @@ public enum Reconstruction {
                         }
                         #endif
                         let depth = try manifest.loadDepth(kf, in: folder)
-                        acc.add(mesh: mesh, image: image,
-                                imageIntrinsics: kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)),
-                                depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
-                                cameraToWorld: refinedPose[kf.index] ?? kf.cameraToWorldMatrix,
-                                quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, distortion: manifest.lensDistortion)
+                        let pose = refinedPose[kf.index] ?? kf.cameraToWorldMatrix
+                        let k = kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)), dk = kf.depthIntrinsics(in: manifest)
+                        var ends = DepthEdges(depth, intrinsics: dk, headDistance: simd_length(SIMD3(pose.columns.3.x, pose.columns.3.y, pose.columns.3.z)))
+                        if let curls { ends.spare(curls, of: mesh, depth: depth, cameraToWorld: pose, intrinsics: dk) }
+                        edges[kf.index] = ends
+                        acc.add(mesh: mesh, image: image, imageIntrinsics: k, depth: depth, depthIntrinsics: dk, cameraToWorld: pose,
+                                quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, distortion: manifest.lensDistortion, edges: ends)
                     }
                     progress("Coloring", Double(i + 1) / Double(keyframes.count))
                 }
                 acc.apply(to: &mesh)
                 // Patched holes and other spots no photo saw take their color from around them.
-                let unseen = (options.fillHoles == false ? filledVertices : Array(0..<mesh.vertexCount)).filter { !acc.isObserved($0) }
+                let trusted = acc.trusted()
+                let unsure = (options.fillHoles == false ? filledVertices : Array(0..<mesh.vertexCount)).filter { !trusted[$0] }
+                // First what was seen badly, from what was seen well; then what was not seen at all.
+                let (poor, unseen) = (unsure.filter { acc.isObserved($0) }, unsure.filter { !acc.isObserved($0) })
+                if !poor.isEmpty { HoleFilling.diffuseColors(&mesh, into: poor, notFrom: unseen) }
                 if !unseen.isEmpty { HoleFilling.diffuseColors(&mesh, into: unseen) }
                 if findEyes {
                     let pose = { (f: CaptureFrame) in refinedPose[f.index] ?? f.cameraToWorldMatrix }
@@ -651,22 +666,25 @@ public enum Reconstruction {
                 let depth = try manifest.loadDepth(kf, in: folder)
                 let pose = refinedPose[kf.index] ?? kf.cameraToWorldMatrix
                 var gain = SIMD3<Float>.one
-                var gainMap: TextureBaker.GainMap?
+                var gainMap: TextureBaker.GainMap?, edgeGainMap: TextureBaker.GainMap?
                 if pass == 1, equalize, let image {
                     gain = TextureBaker.exposureGain(mesh: textured, image: image, imageIntrinsics: k, depth: depth,
                                                      depthIntrinsics: kf.depthIntrinsics(in: manifest),
-                                                     cameraToWorld: pose, distortion: manifest.lensDistortion)
+                                                     cameraToWorld: pose, distortion: manifest.lensDistortion, edges: edges[kf.index])
                     if env["HEADFORM_GAIN_MAP"] != "0" {
                         gainMap = TextureBaker.gainMap(mesh: textured, image: image, imageIntrinsics: k, depth: depth,
                                                        depthIntrinsics: kf.depthIntrinsics(in: manifest),
-                                                       cameraToWorld: pose, distortion: manifest.lensDistortion, global: gain)
+                                                       cameraToWorld: pose, distortion: manifest.lensDistortion, global: gain, edges: edges[kf.index])
+                        edgeGainMap = TextureBaker.gainMap(mesh: textured, image: image, imageIntrinsics: k, depth: depth,
+                                                       depthIntrinsics: kf.depthIntrinsics(in: manifest),
+                                                       cameraToWorld: pose, distortion: manifest.lensDistortion, global: gain, edges: edges[kf.index], atEdges: true)
                     }
                 }
                 baker.add(pass: pass, image: image, imageIntrinsics: k, imageSize: SIMD2(w, h),
                           depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
                           cameraToWorld: pose, distortion: manifest.lensDistortion,
                           quality: 0.25 + 0.75 * kf.sharpness / maxSharpness, gain: gain,
-                          gainMap: gainMap, frameIndex: kf.index)
+                          gainMap: gainMap, edgeGainMap: edgeGainMap, frameIndex: kf.index, edges: edges[kf.index])
             }
             try timed("bake") {
                 for (i, kf) in keyframes.enumerated() {
@@ -693,6 +711,7 @@ public enum Reconstruction {
                     filled[t] = true
                 }
                 TextureAtlas.dilate(&image, filled: &filled, iterations: 4)
+                TextureAtlas.fillBackground(&image, filled: filled)
                 textured.texture = image
             }
             mesh = textured

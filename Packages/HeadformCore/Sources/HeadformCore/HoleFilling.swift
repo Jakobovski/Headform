@@ -396,18 +396,45 @@ public enum HoleFilling {
         for i in 0..<freeCount { mesh.positions[global[i]] = pos[i] }
     }
 
-    /// Colors new vertices by diffusing the rim colors inward.
-    static func diffuseColors(_ mesh: inout ScanMesh, into vertices: [Int]) {
+    /// Colors vertices by diffusing the colors around them inward, one
+    /// connected patch at a time. `notFrom`: vertices without a color yet.
+    static func diffuseColors(_ mesh: inout ScanMesh, into vertices: [Int], notFrom: [Int] = []) {
         let (offsets, neighbors) = mesh.vertexAdjacency()
-        let free = Set(vertices)
-        var color = [Int: SIMD3<Float>]()
-        var known = Set<Int>()
-        for v in vertices {
-            for k in offsets[v]..<offsets[v + 1] where !free.contains(Int(neighbors[k])) {
-                known.insert(Int(neighbors[k]))
+        var state = [UInt8](repeating: 0, count: mesh.vertexCount)   // 1: to color, 2: put in a patch
+        for v in notFrom { state[v] = 3 }
+        for v in vertices { state[v] = 1 }
+        for start in vertices where state[start] == 1 {
+            var patch = [start], next = 0, rim = Set<Int>()
+            state[start] = 2
+            while next < patch.count {
+                let v = patch[next]
+                next += 1
+                for k in offsets[v]..<offsets[v + 1] {
+                    let u = Int(neighbors[k])
+                    if state[u] == 0 { rim.insert(u) } else if state[u] == 1 { state[u] = 2; patch.append(u) }
+                }
             }
+            var color = [Int: SIMD3<Float>]()
+            for v in rim { color[v] = SIMD3<Float>(mesh.colors[v]) }
+            if patch.count > 1000, rim.count > 100 { dropOddColors(&color) }
+            diffuse(&mesh, into: patch, from: color, offsets: offsets, neighbors: neighbors)
         }
-        for v in known { color[v] = SIMD3<Float>(mesh.colors[v]) }
+    }
+
+    /// Leaves out what is unlike most of a large patch's rim: a bare arm at
+    /// one end of a missing back would tint the whole back.
+    private static func dropOddColors(_ color: inout [Int: SIMD3<Float>]) {
+        var usual = SIMD3<Float>.zero
+        for a in 0..<3 { usual[a] = color.values.map { $0[a] }.sorted()[color.count / 2] }
+        let off = color.values.map { simd_distance($0, usual) }.sorted()
+        let limit = max(50, 2.5 * off[off.count / 2])
+        color = color.filter { simd_distance($0.value, usual) <= limit }
+    }
+
+    private static func diffuse(_ mesh: inout ScanMesh, into vertices: [Int], from rim: [Int: SIMD3<Float>],
+                                offsets: [Int], neighbors: [UInt32]) {
+        let free = Set(vertices)
+        var color = rim
         // Seed from the rim, ring by ring, then smooth.
         var frontier = vertices.filter { v in (offsets[v]..<offsets[v + 1]).contains { color[Int(neighbors[$0])] != nil } }
         var assigned = Set(frontier)
@@ -432,8 +459,9 @@ public enum HoleFilling {
             }
         }
         for v in vertices {
-            let c = simd_clamp(color[v] ?? SIMD3(repeating: 200), SIMD3(repeating: 0), SIMD3(repeating: 255))
-            mesh.colors[v] = SIMD3<UInt8>(c.rounded(.toNearestOrAwayFromZero))
+            guard let c = color[v] else { continue }   // nothing around it either
+            let k = simd_clamp(c, SIMD3(repeating: 0), SIMD3(repeating: 255))
+            mesh.colors[v] = SIMD3<UInt8>(k.rounded(.toNearestOrAwayFromZero))
         }
     }
 }

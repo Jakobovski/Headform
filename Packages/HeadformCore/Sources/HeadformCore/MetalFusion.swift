@@ -121,6 +121,14 @@ public final class MetalTSDFVolume: @unchecked Sendable {
                                  voxels: UnsafePointer(voxels), colors: nil))
     }
 
+    /// See `NoisySurface.calm`. Call after `waitUntilCompleted()`.
+    public func calmNoise(minWeight: Float, settings: NoisySurface.Settings, reshape: Bool,
+                          allow: @escaping @Sendable (SIMD3<Float>) -> Float) -> NoisySurface.Map {
+        let voxels = voxelBuffer.contents().bindMemory(to: Float16.self, capacity: dimension * dimension * dimension * 2)
+        return NoisySurface.calm(voxels, dimension: dimension, voxelSize: voxelSize, origin: origin, minWeight: minWeight,
+                                 settings: settings, reshape: reshape, allow: allow)
+    }
+
     /// Fills in where this volume saw little, from a coarser one fused with
     /// a looser edge filter: wispy hair and the rims of the scan, where
     /// single frames only catch scattered points. Each voxel is averaged with

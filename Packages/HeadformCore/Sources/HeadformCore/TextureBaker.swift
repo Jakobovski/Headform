@@ -46,7 +46,7 @@ public final class TextureBaker {
         var pass: UInt32
         var minFacing: Float
         var sigma: Float
-        var pad0: Float = 0
+        var hasEdges: UInt32 = 0
         var referenceMask: UInt32 = 0
         var regionCount: UInt32 = 0
         var hasGainMap: UInt32 = 0
@@ -102,17 +102,19 @@ public final class TextureBaker {
     /// Adds one view. Pass 0 needs no image (it only measures weights).
     public func add(pass: Int, image: RGBAImage?, imageIntrinsics k: SIMD4<Float>, imageSize: SIMD2<Int>,
                     depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
-                    distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one, gainMap: GainMap? = nil,
-                    frameIndex: Int? = nil) {
+                    distortion: LensDistortion?, quality: Float, gain: SIMD3<Float> = .one, gainMap: GainMap? = nil, edgeGainMap: GainMap? = nil,
+                    frameIndex: Int? = nil, edges: DepthEdges? = nil) {
         autoreleasepool {
             encode(pass: pass, image: image, imageIntrinsics: k, imageSize: imageSize, depth: depth, depthIntrinsics: dk,
-                   cameraToWorld: cameraToWorld, distortion: distortion, quality: quality, gain: gain, gainMap: gainMap, frameIndex: frameIndex)
+                   cameraToWorld: cameraToWorld, distortion: distortion, quality: quality, gain: gain, gainMap: gainMap, edgeGainMap: edgeGainMap,
+                   frameIndex: frameIndex, edges: edges)
         }
     }
 
     private func encode(pass: Int, image: RGBAImage?, imageIntrinsics k: SIMD4<Float>, imageSize: SIMD2<Int>,
                         depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>, cameraToWorld: simd_float4x4,
-                        distortion: LensDistortion?, quality: Float, gain: SIMD3<Float>, gainMap: GainMap?, frameIndex: Int?) {
+                        distortion: LensDistortion?, quality: Float, gain: SIMD3<Float>, gainMap: GainMap?, edgeGainMap: GainMap?,
+                        frameIndex: Int?, edges: DepthEdges?) {
         let w = imageSize.x, h = imageSize.y
         var u = Uniforms(worldToCamera: cameraToWorld.inverse, k: k, dk: dk,
                          eye: SIMD4(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z, 1),
@@ -130,6 +132,7 @@ public final class TextureBaker {
             let y = SIMD4(r.up, 1 / r.radii.y), z = SIMD4(r.forward, 1 / r.radii.z)
             if i == 0 { u.r0c = c; u.r0x = x; u.r0y = y; u.r0z = z } else { u.r1c = c; u.r1x = x; u.r1y = y; u.r1z = z }
         }
+        if let edges, edges.width == depth.width, edges.height == depth.height { u.hasEdges = 1 }
         var lut: [Float] = [0, 0]
         if let d = distortion, d.lookupTable.count >= 2, d.center.count == 2, d.referenceSize.count == 2 {
             let size = SIMD2(Float(w), Float(h))
@@ -138,20 +141,24 @@ public final class TextureBaker {
             u.distortion = SIMD4(c.x, c.y, rMax, Float(d.lookupTable.count))
             lut = d.lookupTable
         }
-        var gainTexture: MTLTexture?
-        if pass == 1, let gainMap {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: gainMap.width, height: gainMap.height, mipmapped: false)
+        func gainTexture(_ map: GainMap?) -> MTLTexture? {
+            guard pass == 1, let map else { return nil }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: map.width, height: map.height, mipmapped: false)
             desc.usage = .shaderRead
-            gainTexture = device.makeTexture(descriptor: desc)
-            gainMap.gains.map { SIMD4<Float16>(SIMD4($0, 1)) }.withUnsafeBytes {
-                gainTexture?.replace(region: MTLRegionMake2D(0, 0, gainMap.width, gainMap.height), mipmapLevel: 0,
-                                     withBytes: $0.baseAddress!, bytesPerRow: gainMap.width * 8)
+            let texture = device.makeTexture(descriptor: desc)
+            map.gains.map { SIMD4<Float16>(SIMD4($0, 1)) }.withUnsafeBytes {
+                texture?.replace(region: MTLRegionMake2D(0, 0, map.width, map.height), mipmapLevel: 0,
+                                 withBytes: $0.baseAddress!, bytesPerRow: map.width * 8)
             }
-            if gainTexture != nil { u.hasGainMap = 1 }
+            return texture
         }
+        let innerGains = gainTexture(gainMap), edgeGains = gainTexture(edgeGainMap)
+        if innerGains != nil { u.hasGainMap |= 1 }
+        if edgeGains != nil { u.hasGainMap |= 2 }
         guard let cmd = queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder(),
               let depthBuf = depth.depth.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }),
-              let lutBuf = lut.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) })
+              let lutBuf = lut.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }),
+              let edgeBuf = (edges?.bits ?? [0, 0, 0, 0]).withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) })
         else { return }
         var texture: MTLTexture?
         if pass == 1, let image {
@@ -173,8 +180,10 @@ public final class TextureBaker {
         enc.setBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 6)
         enc.setBuffer(reference, offset: 0, index: 7)
         enc.setBuffer(regionAccum, offset: 0, index: 8)
+        enc.setBuffer(edgeBuf, offset: 0, index: 9)
         enc.setTexture(texture, index: 0)
-        if let gainTexture { enc.setTexture(gainTexture, index: 1) }
+        if let innerGains { enc.setTexture(innerGains, index: 1) }
+        if let edgeGains { enc.setTexture(edgeGains, index: 2) }
         let tg = MTLSize(width: min(256, pipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1)
         enc.dispatchThreads(MTLSize(width: max(count, 1), height: 1, depth: 1), threadsPerThreadgroup: tg)
         enc.endEncoding()
@@ -227,9 +236,11 @@ public final class TextureBaker {
     /// photo too bright here and too dark there, and the texture changes
     /// tone where the blend goes from one photo to the next. The map only
     /// carries what is wider than about a centimeter; detail stays the photo's.
+    /// `atEdges`: for painting near the end of the surface, so counting it in.
     public static func gainMap(mesh: ScanMesh, image: RGBAImage, imageIntrinsics k: SIMD4<Float>,
                                depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>,
-                               cameraToWorld: simd_float4x4, distortion: LensDistortion?, global: SIMD3<Float>) -> GainMap? {
+                               cameraToWorld: simd_float4x4, distortion: LensDistortion?, global: SIMD3<Float>,
+                               edges: DepthEdges? = nil, atEdges: Bool = false) -> GainMap? {
         guard mesh.colors.count == mesh.vertexCount, mesh.normals.count == mesh.vertexCount else { return nil }
         let w = 60, h = max(8, 60 * image.height / image.width)
         let size = SIMD2(Float(image.width), Float(image.height))
@@ -249,6 +260,7 @@ public final class TextureBaker {
             guard du >= 0, dv >= 0, du < depth.width, dv < depth.height else { continue }
             let measured = depth.depth[dv * depth.width + du]
             guard measured > 0, abs(measured - z) < max(0.008, 0.02 * z) else { continue }
+            if let edges, !atEdges, edges.isNearEdge(dv * depth.width + du) { continue }
             var q = SIMD2(k.x * pc.x / z + k.z, -k.y * pc.y / z + k.w)
             if let distortion { q = distortion.distortedPoint(q, size: size) }
             guard q.x > 1, q.y > 1, q.x < size.x - 1, q.y < size.y - 1 else { continue }
@@ -276,7 +288,7 @@ public final class TextureBaker {
         }
         photo = blur(blur(photo)); model = blur(blur(model))
         // Where little was measured, lean on the whole photo's gain.
-        let prior: Float = 2
+        let prior: Float = 0.2
         let gains = (0..<w * h).map { i -> SIMD3<Float> in
             let p = photo[i], m = model[i]
             let mean = p.w > 0 ? SIMD3(p.x, p.y, p.z) / p.w : SIMD3(repeating: 100)
@@ -291,7 +303,8 @@ public final class TextureBaker {
     /// photos that came out brighter or darker don't leave patches).
     public static func exposureGain(mesh: ScanMesh, image: RGBAImage, imageIntrinsics k: SIMD4<Float>,
                                     depth: DepthFrame, depthIntrinsics dk: SIMD4<Float>,
-                                    cameraToWorld: simd_float4x4, distortion: LensDistortion?) -> SIMD3<Float> {
+                                    cameraToWorld: simd_float4x4, distortion: LensDistortion?,
+                                    edges: DepthEdges? = nil) -> SIMD3<Float> {
         guard mesh.colors.count == mesh.vertexCount, mesh.normals.count == mesh.vertexCount else { return .one }
         let worldToCamera = cameraToWorld.inverse
         let eye = SIMD3(cameraToWorld.columns.3.x, cameraToWorld.columns.3.y, cameraToWorld.columns.3.z)
@@ -308,6 +321,7 @@ public final class TextureBaker {
             guard du >= 0, dv >= 0, du < depth.width, dv < depth.height else { continue }
             let measured = depth.depth[dv * depth.width + du]
             guard measured > 0, abs(measured - z) < max(0.008, 0.02 * z) else { continue }
+            if let edges, edges.isNearEdge(dv * depth.width + du) { continue }
             var q = SIMD2(k.x * pc.x / z + k.z, -k.y * pc.y / z + k.w)
             if let distortion { q = distortion.distortedPoint(q, size: size) }
             guard q.x > 20, q.y > 20, q.x < size.x - 20, q.y < size.y - 20 else { continue }
@@ -339,7 +353,7 @@ public final class TextureBaker {
         uint pass;
         float minFacing;
         float sigma;
-        float pad0;
+        uint hasEdges;
         uint referenceMask;
         uint regionCount;
         uint hasGainMap;
@@ -362,8 +376,10 @@ public final class TextureBaker {
                          constant Uniforms& u [[buffer(6)]],
                          device const uchar4* reference [[buffer(7)]],
                          device half4* regionAccum [[buffer(8)]],
+                         device const uint* edges [[buffer(9)]],
                          texture2d<float> image [[texture(0)]],
                          texture2d<float> gainMap [[texture(1)]],
+                         texture2d<float> edgeGainMap [[texture(2)]],
                          uint id [[thread_position_in_grid]]) {
         if (id >= u.count) return;
         float3 p = float3(positions[3 * id], positions[3 * id + 1], positions[3 * id + 2]);
@@ -386,7 +402,8 @@ public final class TextureBaker {
         // wet surface swallow the infrared); the reference photo still paints there.
         float du = u.dk.x * pc.x / z + u.dk.z, dv = -u.dk.y * pc.y / z + u.dk.w;
         if (du < 0 || dv < 0 || du >= float(u.depthSize.x) || dv >= float(u.depthSize.y)) return;
-        float measured = depth[uint(dv) * u.depthSize.x + uint(du)];
+        uint di = uint(dv) * u.depthSize.x + uint(du);
+        float measured = depth[di];
         bool noDepth = !(measured > 0);
         float limit = max(0.008, 0.02 * z), off = fabs(measured - z);
         if (noDepth) { if (!isReference || u.pass == 0) return; }
@@ -416,14 +433,23 @@ public final class TextureBaker {
         float w = u.params.x * pow(facing, u.params.y) / (z * z) * smoothstep(0.0, u.params.z, border);
         // Fade toward the occlusion limit, so a view doesn't end in a hard edge.
         if (!noDepth) w *= max(1 - smoothstep(0.4, 1.0, off / limit), 0.001);
+        // Near where the surface ends the photo may show what is behind (see
+        // DepthEdges): only where no view does better, and then toned to the
+        // colors around it, so that its strands show but not what is behind.
+        bool atEdge = u.hasEdges && ((edges[di >> 5] >> (di & 31)) & 1);
+        if (atEdge) w *= 0.02;
         // Right beside something nearer (the nose tip over the lip, seen from
-        // above) the photo may show that instead: only where nothing better did.
-        for (int dy = -4; dy <= 4; dy += 2) for (int dx = -4; dx <= 4; dx += 2) {
-            int2 t = int2(du, dv) + int2(dx, dy);
+        // above) the photo may show that instead: likewise only where
+        // nothing better did, and toned.
+        float reach = clamp(0.004 * u.dk.x / z, 4.0, 16.0) / 2;
+        bool beside = false;
+        for (int dy = -2; dy <= 2 && !beside; dy++) for (int dx = -2; dx <= 2; dx++) {
+            int2 t = int2(floor(float2(du, dv) + float2(dx, dy) * reach));
             if (any(t < 0) || t.x >= int(u.depthSize.x) || t.y >= int(u.depthSize.y)) continue;
             float m = depth[uint(t.y) * u.depthSize.x + uint(t.x)];
-            if (m > 0 && m < z - limit) { w *= 0.001; dy = 5; break; }
+            if (m > 0 && m < z - limit) { beside = true; break; }
         }
+        if (beside) { w *= 0.001; atEdge = true; }
         if (u.pass == 0) {
             maxWeight[id] = max(maxWeight[id], w);
             return;
@@ -438,27 +464,15 @@ public final class TextureBaker {
         float wt = w * clamp((f - 0.6 * keep) / (0.4 * keep), 0.0, 1.0);
         if (wt <= 0) return;
         float3 gain = u.gain.rgb;
-        if (u.hasGainMap) {
+        if (u.hasGainMap & (atEdge ? 2 : 1)) {
             constexpr sampler g(coord::normalized, filter::linear, address::clamp_to_edge);
-            gain = gainMap.sample(g, q / size).rgb;
+            gain = atEdge ? edgeGainMap.sample(g, q / size).rgb : gainMap.sample(g, q / size).rgb;
         }
         float3 color = image.sample(s, q).rgb * gain;
+        // Not to be trusted fully: half its detail, half the colors around it.
+        if (atEdge) color = mix(color, float3(reference[id].rgb) / 255, 0.5);
         if (u.sigma > 0) {
             float3 d = color - float3(reference[id].rgb) / 255;
-            // Where the surface ends within a few pixels, the photo mixes in
-            // the background (a window through the edge of the hair): a color
-            // unlike the vertex color there is not the head's.
-            if (dot(d, d) > 0.09) {
-                int off = 0;
-                int2 c = int2(du, dv);
-                for (int dy = -6; dy <= 6; dy += 3) for (int dx = -6; dx <= 6; dx += 3) {
-                    int2 t = c + int2(dx, dy);
-                    if (any(t < 0) || t.x >= int(u.depthSize.x) || t.y >= int(u.depthSize.y)) continue;
-                    float m = depth[uint(t.y) * u.depthSize.x + uint(t.x)];
-                    if (!(m > 0) || m > z + 0.05) off++;
-                }
-                if (off >= 6) return;
-            }
             wt *= max(exp(-dot(d, d) / (2 * u.sigma * u.sigma * 3)), 0.02);
         }
         accum[id] += float4(color * wt, wt);
