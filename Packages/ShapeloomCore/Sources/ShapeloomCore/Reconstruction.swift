@@ -53,6 +53,9 @@ public struct ReconstructionOptions: Sendable {
         fusion.minDepth = 0.12
         fusion.maxDepth = 0.8
         fusion.minConfidence = 0
+        // World tracking can lose track and relocalize centimeters away when
+        // the phone is close to a table; align frames on the depth itself.
+        if refinePoses == nil { refinePoses = true }
     }
 
     public mutating func applyFacePreset(fullHead: Bool = false) {

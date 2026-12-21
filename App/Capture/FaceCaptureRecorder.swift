@@ -276,7 +276,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     /// stored relative to the object's center (gravity-aligned, y up).
     private func handleObjectFrame(_ frame: ARFrame) {
         guard case .normal = frame.camera.trackingState else {
-            setGuidance("Move slowly so tracking can catch up")
+            setGuidance(isRecording ? "Tracking lost. Hold still and point back at the object" : "Move slowly so tracking can catch up")
             return
         }
         var d: Float?
