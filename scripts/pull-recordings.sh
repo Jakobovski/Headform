@@ -8,7 +8,7 @@
 # tab, and drag the Shapeloom › Recordings folder out.
 set -euo pipefail
 DEST="${1:-dataset}"
-BUNDLE_ID="${BUNDLE_ID:-org.shapeloom.app}"
+BUNDLE_ID="${BUNDLE_ID:-com.minskylabs.headform}"
 mkdir -p "$DEST"
 
 DEVICE="${DEVICE:-$(xcrun devicectl list devices --json-output /dev/stdout 2>/dev/null \
