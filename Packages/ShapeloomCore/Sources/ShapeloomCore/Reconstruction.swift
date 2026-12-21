@@ -23,6 +23,11 @@ public struct ReconstructionOptions: Sendable {
     /// Keep only the piece the user aimed at when recording started.
     public var isolateObject = true
     public var smoothingIterations = 4
+    /// Fine-volume truncation: this many voxels, at least the floor (meters).
+    public var truncationVoxels: Float = 4
+    public var truncationFloor: Float = 0.006
+    /// Weight each frame by how well it fits the global model.
+    public var residualFrameWeights = false
     public var colorize = true
     public var colorImageMaxDimension = 1920
     /// Re-align every depth frame to the model (ICP) before fusing, and skip
@@ -83,6 +88,18 @@ public struct ReconstructionOptions: Sendable {
         refinement.regionMin = SIMD3(-0.12, -0.12, fullHead ? -0.18 : -0.13)
         refinement.regionMax = SIMD3(0.12, 0.17, 0.17)
         globalRefinement = GlobalRefinement.Settings()
+        // Once the global refinement has the frames aligned to ~2 mm, fusion
+        // can afford to keep detail: favor head-on, near, well-fitting
+        // samples, cut the truncation band, smooth less.
+        fusion.angleWeighting = true
+        fusion.depthSquaredFalloff = true
+        fusion.bilinearDepth = true
+        residualFrameWeights = true
+        truncationVoxels = 3
+        truncationFloor = 0.005
+        smoothingIterations = 2
+        // 0.8 mm voxels over a head-sized box (~390 MB) unless asked otherwise.
+        if maxDimension == 384 { maxDimension = 460 }
         // Face scans (phone still, head turning): the face anchor is steady,
         // so refine the recorded poses directly. Head scans walk the phone
         // around the back, where it isn't: start from frame-by-frame ICP.
@@ -145,12 +162,23 @@ public enum Reconstruction {
         let focus = manifest.focus
 
         // Pose refinement: recorded poses are only a starting guess.
+        let env = ProcessInfo.processInfo.environment
+        // Experiment overrides.
+        if let v = env["SHAPELOOM_ANGLE_W"] { options.fusion.angleWeighting = v == "1" }
+        if let v = env["SHAPELOOM_Z2_W"] { options.fusion.depthSquaredFalloff = v == "1" }
+        if let v = env["SHAPELOOM_BILINEAR"] { options.fusion.bilinearDepth = v == "1" }
+        if let v = env["SHAPELOOM_FRAME_W"] { options.residualFrameWeights = v == "1" }
+        if let v = env["SHAPELOOM_TRUNC_VOX"].flatMap(Float.init) { options.truncationVoxels = v }
+        if let v = env["SHAPELOOM_TRUNC_FLOOR_MM"].flatMap(Float.init) { options.truncationFloor = v / 1000 }
+        if let v = env["SHAPELOOM_SMOOTH"].flatMap(Int.init) { options.smoothingIterations = v }
+        if let v = env["SHAPELOOM_MAXDIM"].flatMap(Int.init) { options.maxDimension = v }
+        if let v = env["SHAPELOOM_MINVOXEL_MM"].flatMap(Float.init) { options.minVoxelSize = v / 1000 }
         var poses = frames.map(\.cameraToWorldMatrix)
+        var frameWeight = [Float](repeating: 1, count: frames.count)
         var use = [Bool](repeating: true, count: frames.count)
         var refinedCount: Int?
         var globalResidualMM: [Float]?
         if options.refinePoses == true {
-            let env = ProcessInfo.processInfo.environment
             var global = options.globalRefinement
             if env["SHAPELOOM_GLOBAL"] == "0" { global = nil }
             if let v = env["SHAPELOOM_GLOBAL_START"] { global?.start = v }
@@ -197,6 +225,17 @@ public enum Reconstruction {
                     for (i, r) in result.frameResidualMM.enumerated() where r > cut || !r.isFinite { use[i] = false }
                 }
                 refinedCount = use.filter { $0 }.count
+                if options.residualFrameWeights {
+                    // Frames fitting worse than typical count less (Cauchy-like).
+                    let r = result.frameResidualMM.enumerated().filter { use[$0.offset] && $0.element.isFinite }.map(\.element).sorted()
+                    if !r.isEmpty {
+                        let median = max(r[r.count / 2], 1e-3)
+                        for (i, x) in result.frameResidualMM.enumerated() where x.isFinite {
+                            let t = x / median
+                            frameWeight[i] = min(1, max(0.2, 2 / (1 + t * t)))
+                        }
+                    }
+                }
                 globalResidualMM = result.meanResidualMM
                 if env["SHAPELOOM_DEBUG_ALIGN"] != nil {
                     FileHandle.standardError.write("global residual mm per round: \(result.meanResidualMM)\n".data(using: .utf8)!)
@@ -211,7 +250,7 @@ public enum Reconstruction {
                 guard use[i] else { continue }
                 let depth = try manifest.loadDepth(frame, in: folder)
                 volume.integrate(depth, cameraToWorld: poses[i],
-                                 depthIntrinsics: frame.depthIntrinsics(in: manifest))
+                                 depthIntrinsics: frame.depthIntrinsics(in: manifest), frameWeight: frameWeight[i])
                 if i % 32 == 31 { volume.waitUntilCompleted() } // bound queued GPU memory
                 progress(stage, Double(i + 1) / Double(frames.count))
             }
@@ -246,7 +285,7 @@ public enum Reconstruction {
         let origin = (lo + hi) / 2 - Float(dim) * voxel / 2
         var mesh = try timed("fine") { () throws -> ScanMesh in
             let fine = try MetalTSDFVolume(dimension: dim, voxelSize: voxel, origin: origin,
-                                           truncation: max(voxel * 4, 0.006), settings: options.fusion)
+                                           truncation: max(voxel * options.truncationVoxels, options.truncationFloor), settings: options.fusion)
             try fuse(fine, stage: "Fusing depth")
             progress("Building mesh", 0)
             return fine.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }

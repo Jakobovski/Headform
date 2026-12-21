@@ -12,7 +12,7 @@ USAGE
   shapeloom bench <dataset-folder> [--out DIR] [options]
   shapeloom photogrammetry <recording> [--out DIR] [--detail preview|reduced|medium|full|raw]
   shapeloom info <recording>
-  shapeloom render <mesh.ply> [--out FILE.png] [--shaded]
+  shapeloom render <mesh.ply> [--out FILE.png] [--shaded] [--closeup]
 
 OPTIONS
   --max-dim N        fine volume resolution cap per axis (default 384)
@@ -44,6 +44,7 @@ var positional: [String] = []
 var outDir: String?
 var detail = "full"
 var shaded = false
+var closeup = false
 var options = ReconstructionOptions()
 var i = 0
 func value() -> String {
@@ -66,6 +67,7 @@ while i < args.count {
     case "--no-align": options.refinePoses = false
     case "--detail": detail = value()
     case "--shaded": shaded = true
+    case "--closeup": closeup = true
     case "-h", "--help": print(usage); exit(0)
     default:
         if args[i].hasPrefix("--") { fail("unknown option \(args[i])") }
@@ -187,7 +189,7 @@ case "render":
     let input = url(path)
     let out = outDir.map(url) ?? input.deletingPathExtension().appendingPathExtension("png")
     do {
-        try MeshRenderer.render(try MeshImporter.readPLY(input), to: out, shaded: shaded)
+        try MeshRenderer.render(try MeshImporter.readPLY(input), to: out, shaded: shaded, closeup: closeup)
         print("Wrote \(out.path)")
     } catch { fail("\(error)") }
     #else

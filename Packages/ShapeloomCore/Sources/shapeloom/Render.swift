@@ -9,10 +9,20 @@ import ShapeloomCore
 /// of reconstruction changes without opening a 3D viewer.
 enum MeshRenderer {
     static func render(_ mesh: ScanMesh, to url: URL, size: Int = 768,
-                       yawDegrees: [Float] = [-60, 0, 60], shaded: Bool = false) throws {
+                       yawDegrees: [Float] = [-60, 0, 60], shaded: Bool = false,
+                       closeup: Bool = false) throws {
         guard let bounds = mesh.bounds else { throw CaptureError.noGeometry }
-        let center = (bounds.min + bounds.max) / 2
-        let radius = length(bounds.max - bounds.min) / 2
+        var center = (bounds.min + bounds.max) / 2
+        var radius = length(bounds.max - bounds.min) / 2
+        var yawDegrees = yawDegrees
+        if closeup {
+            // Face scans (head frame, +z out of the face): the eyes and nose,
+            // 14 cm across, under a raking light that shows skin detail.
+            let tip = mesh.positions.filter { abs($0.x) < 0.03 && abs($0.y) < 0.05 }.map(\.z).max() ?? bounds.max.z
+            center = SIMD3(0, 0.02, tip - 0.04)
+            radius = 0.07
+            yawDegrees = [-35, 0, 35]
+        }
 
         let scene = SCNScene()
         scene.background.contents = NSColor(calibratedWhite: 0.12, alpha: 1)
@@ -51,6 +61,8 @@ enum MeshRenderer {
         let keyNode = SCNNode()
         keyNode.light = key
         keyNode.position = SCNVector3(-0.3, 0.4, 1)
+        // Directional lights shine along their node's -z: rake from the upper left.
+        if closeup { keyNode.eulerAngles = SCNVector3(-0.45, -0.85, 0) }
         camera.addChildNode(keyNode)
         scene.rootNode.addChildNode(camera)
 
@@ -63,7 +75,7 @@ enum MeshRenderer {
         sheet.lockFocus()
         for (i, yaw) in yawDegrees.enumerated() {
             let a = yaw * .pi / 180
-            let eye = center + SIMD3(sin(a), 0.12, cos(a)) * distance
+            let eye = center + SIMD3(sin(a), closeup ? 0 : 0.12, cos(a)) * distance
             camera.position = SCNVector3(eye.x, eye.y, eye.z)
             camera.look(at: SCNVector3(center.x, center.y, center.z))
             let image = renderer.snapshot(atTime: 0, with: CGSize(width: size, height: size), antialiasingMode: .multisampling4X)

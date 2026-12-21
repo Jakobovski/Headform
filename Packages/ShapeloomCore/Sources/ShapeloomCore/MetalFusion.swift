@@ -19,6 +19,15 @@ public final class MetalTSDFVolume: @unchecked Sendable {
         /// Rejects "flying pixels": depth jumps in the 3x3 neighborhood larger
         /// than this fraction of the depth.
         public var edgeThreshold: Float = 0.04
+        /// Weight samples by cos² of the angle between the surface (normal
+        /// from the depth neighborhood) and the viewing ray: grazing views
+        /// are noisy and smear detail sideways.
+        public var angleWeighting = false
+        /// Weight falls with depth squared (LiDAR/TrueDepth noise grows with
+        /// z²) instead of 1/z.
+        public var depthSquaredFalloff = false
+        /// Interpolate depth bilinearly when the 2x2 neighbors agree.
+        public var bilinearDepth = false
         public init() {}
     }
 
@@ -62,7 +71,8 @@ public final class MetalTSDFVolume: @unchecked Sendable {
 
     /// Fuses one depth frame. Work is queued on the GPU; call
     /// `waitUntilCompleted()` before reading the volume.
-    public func integrate(_ frame: DepthFrame, cameraToWorld: simd_float4x4, depthIntrinsics k: SIMD4<Float>) {
+    public func integrate(_ frame: DepthFrame, cameraToWorld: simd_float4x4, depthIntrinsics k: SIMD4<Float>,
+                          frameWeight: Float = 1) {
         guard let cmd = queue.makeCommandBuffer(), let enc = cmd.makeComputeCommandEncoder(),
               let depthBuf = frame.depth.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }),
               let confBuf = frame.confidence.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) })
@@ -75,7 +85,9 @@ public final class MetalTSDFVolume: @unchecked Sendable {
             minDepth: settings.minDepth, maxDepth: settings.maxDepth,
             dimension: UInt32(dimension), width: UInt32(frame.width), height: UInt32(frame.height),
             minConfidence: settings.minConfidence,
-            edgeThreshold: settings.edgeThreshold, pad0: 0, pad1: 0, pad2: 0)
+            edgeThreshold: settings.edgeThreshold, frameWeight: frameWeight,
+            flags: (settings.angleWeighting ? 1 : 0) | (settings.depthSquaredFalloff ? 2 : 0) | (settings.bilinearDepth ? 4 : 0),
+            pad2: 0)
         enc.setComputePipelineState(pipeline)
         enc.setBuffer(voxelBuffer, offset: 0, index: 0)
         enc.setBuffer(depthBuf, offset: 0, index: 1)
@@ -115,8 +127,8 @@ public final class MetalTSDFVolume: @unchecked Sendable {
         var height: UInt32
         var minConfidence: UInt32
         var edgeThreshold: Float
-        var pad0: Float
-        var pad1: Float
+        var frameWeight: Float
+        var flags: UInt32
         var pad2: Float
     }
 
@@ -137,7 +149,9 @@ public final class MetalTSDFVolume: @unchecked Sendable {
         uint height;
         uint minConfidence;
         float edgeThreshold;
-        float pad0, pad1, pad2;
+        float frameWeight;
+        uint flags;            // 1 angle weight, 2 z² falloff, 4 bilinear depth
+        float pad2;
     };
 
     // ARKit camera space: x right, y up, looking down -z. Depth-map pixels:
@@ -173,13 +187,47 @@ public final class MetalTSDFVolume: @unchecked Sendable {
         }
         if (dmax - dmin > u.edgeThreshold * d) return;
 
+        // Bilinear depth when the 2x2 cell around the sample agrees: depth
+        // pixels are ~1-2 mm wide on a face, nearest lookup stair-steps.
+        if (u.flags & 4u) {
+            float2 q = px - 0.5f;
+            int2 b = int2(floor(q));
+            float2 f = q - float2(b);
+            int j = b.y * w + b.x;
+            float a00 = depth[j], a10 = depth[j + 1], a01 = depth[j + w], a11 = depth[j + w + 1];
+            float lo = min(min(a00, a10), min(a01, a11)), hi = max(max(a00, a10), max(a01, a11));
+            if (lo > u.minDepth && hi - lo < 0.01f * d)
+                d = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y);
+        }
+
         // Signed distance along the viewing ray, positive in front of the surface.
         float2 ray = (px - u.intrinsics.zw) / u.intrinsics.xy;
         float sdf = (d - z) * sqrt(1.0f + dot(ray, ray));
         if (sdf < -u.truncation) return;
         float tsdf = min(1.0f, sdf / u.truncation);
 
-        float weight = (confidence[i] >= 2 ? 1.0f : 0.4f) * clamp(0.4f / d, 0.2f, 1.0f);
+        float weight = (confidence[i] >= 2 ? 1.0f : 0.4f) * u.frameWeight;
+        if (u.flags & 2u) weight *= clamp((0.3f * 0.3f) / (d * d), 0.1f, 1.0f);
+        else weight *= clamp(0.4f / d, 0.2f, 1.0f);
+        if (u.flags & 1u) {
+            // Camera-space points of the 4-neighborhood (x right, y up, -z forward).
+            float2 k = u.intrinsics.xy, c = u.intrinsics.zw;
+            float2 p0 = float2(ip);
+            float dl = depth[i - 1], dr = depth[i + 1], du = depth[i - w], dd = depth[i + w];
+            float3 L = float3((p0.x - 1 - c.x) / k.x * dl, -(p0.y - c.y) / k.y * dl, -dl);
+            float3 R = float3((p0.x + 1 - c.x) / k.x * dr, -(p0.y - c.y) / k.y * dr, -dr);
+            float3 U = float3((p0.x - c.x) / k.x * du, -(p0.y - 1 - c.y) / k.y * du, -du);
+            float3 D = float3((p0.x - c.x) / k.x * dd, -(p0.y + 1 - c.y) / k.y * dd, -dd);
+            float3 n = cross(R - L, U - D);
+            float len = length(n);
+            if (len > 0) {
+                float3 view = normalize(float3(ray.x, -ray.y, -1.0f));
+                float c2 = dot(n / len, view);
+                c2 *= c2;
+                if (c2 < 0.02f) return;   // beyond ~82°: grazing, mostly smear
+                weight *= c2;
+            }
+        }
         uint vi = (gid.z * u.dimension + gid.y) * u.dimension + gid.x;
         float2 old = float2(voxels[vi]);
         float newWeight = old.y + weight;
