@@ -92,7 +92,6 @@ struct CaptureView: View {
     }
 
     private var statusText: String {
-        if recorder.mode == .object { return "10–12 in · 25–30 cm" }
         guard recorder.faceVisible, let d = recorder.distance else { return recorder.isRecording ? "Recording" : "No face" }
         return Distance.label(d)
     }
@@ -107,14 +106,7 @@ struct CaptureView: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.8), radius: 3)
             HStack(spacing: 10) {
-                if recorder.mode == .object {
-                    ForEach(FaceCaptureRecorder.Coverage.objectRegions, id: \.self) { r in
-                        Circle().fill(Color.green.opacity(0.25 + 0.75 * Double(c.progress(r))))
-                            .overlay(Circle().stroke(.white.opacity(0.6)))
-                            .frame(width: 12, height: 12)
-                    }
-                    coverageItem("arrow.down.to.line", c.progress("top", needed: 1))
-                } else if recorder.mode == .face {
+                if recorder.mode == .face {
                     coverageItem("arrow.left", c.progress("left"))
                     coverageItem("arrow.right", c.progress("right"))
                     coverageItem("arrow.up", c.progress("up"))
@@ -191,8 +183,6 @@ struct CaptureView: View {
 
     private var helpText: String {
         switch recorder.mode {
-        case .object:
-            return "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 25 to 30 cm (10 to 12 in) away. Before you start, check that the whole object is visible on the screen, and keep it on the screen the whole time. Tap record, then very slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
         case .face:
             return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then very slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Headform tells you out loud what to do next."
         case .fullHead:
@@ -222,9 +212,8 @@ struct CaptureView: View {
                     }
                 }
             }
-            // Object mode: always tappable; start() explains if nothing is in range.
-            .disabled(saving || (!recorder.isRecording && recorder.mode != .object && !recorder.faceVisible))
-            .opacity(!recorder.isRecording && recorder.mode != .object && !recorder.faceVisible ? 0.6 : 1)
+            .disabled(saving || (!recorder.isRecording && !recorder.faceVisible))
+            .opacity(!recorder.isRecording && !recorder.faceVisible ? 0.6 : 1)
 
             Group {
                 if saving { ProgressView().tint(.white) } else { Color.clear }

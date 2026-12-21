@@ -18,10 +18,10 @@ public struct CaptureManifest: Codable, Sendable {
     /// camera appears to orbit it.
     public var captureMode: String?
     public var createdAt: Date
-    /// Dataset label, e.g. "coffee mug". Recordings are benchmark samples.
+    /// Dataset label, e.g. "face-eyes". Recordings are benchmark samples.
     public var label: String
     public var notes: String?
-    /// Optional ground truth, e.g. caliper measurements of the object's
+    /// Optional ground truth, e.g. caliper measurements of the head's
     /// bounding box in millimeters (any order; compared sorted).
     public var referenceDimensionsMM: [Float]?
     public var deviceModel: String
@@ -29,10 +29,11 @@ public struct CaptureManifest: Codable, Sendable {
     public var imageHeight: Int
     public var depthWidth: Int
     public var depthHeight: Int
-    /// A world-space point near the object's center, picked at the start of
-    /// the recording. Used to place the reconstruction volume.
+    /// A point near the middle of the scanned surface, in the recording's
+    /// pose frame (for heads, the head frame). Used to place the reconstruction volume.
     public var focusPoint: [Float]
-    /// Height (world y) of the supporting surface under the object, if ARKit found one.
+    /// Height (world y) of a supporting surface to cut away, if any. Head
+    /// scans have none; kept for old recordings.
     public var groundHeight: Float?
     public var frames: [CaptureFrame]
     /// Depth camera lens distortion (AVCameraCalibrationData), when the

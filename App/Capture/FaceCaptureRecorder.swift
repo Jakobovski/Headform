@@ -17,18 +17,17 @@ import simd
 /// You hold the phone still-ish and turn your head. ARKit's face anchor
 /// tracks the head pose, and every pose is stored relative to the head
 /// ("camera-to-head"), so for reconstruction the head stands still and the
-/// camera orbits it, exactly like walking around an object.
+/// camera orbits a still head.
 ///
 /// Saved per depth frame (15 Hz, whenever TrueDepth delivers): Float32
 /// depth with its own calibrated intrinsics, and the pose. Sharp frames from
 /// new viewpoints are also saved as HEIC photos for coloring.
 final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     enum RecorderError: LocalizedError {
-        case noFace, noObject
+        case noFace
         var errorDescription: String? {
             switch self {
             case .noFace: return "No face found yet. Hold the phone at arm's length, facing you."
-            case .noObject: return "Tracking isn't ready yet. Move the phone very slowly for a second, then try again."
             }
         }
     }
@@ -45,13 +44,13 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var coverage = Coverage()
 
     enum ScanMode: String, CaseIterable, Identifiable {
-        case face, fullHead, object
+        case face, fullHead
         var id: String { rawValue }
         var title: String {
-            switch self { case .face: return "Face"; case .fullHead: return "Full head"; case .object: return "Object" }
+            switch self { case .face: return "Face"; case .fullHead: return "Full head" }
         }
         var captureMode: String {
-            switch self { case .face: return "face"; case .fullHead: return "head"; case .object: return "object" }
+            switch self { case .face: return "face"; case .fullHead: return "head" }
         }
     }
 
@@ -91,7 +90,6 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
 
         static let faceRegions = ["left", "right", "up", "down"]
         static let headRegions = Side.allCases.map(\.rawValue)
-        static let objectRegions = (0..<8).map { "s\($0)" }
     }
 
     @Published var mode: ScanMode = .face {
@@ -153,35 +151,12 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         return formats.max { key($0) < key($1) }
     }
 
-    /// Object mode: world-space point at the center of the screen when recording started.
-    private var objectCenter: SIMD3<Float>?
-    /// TrueDepth frames arrive at ~15 Hz while ARKit frames arrive at 60 Hz,
-    /// so most frames carry no depth. Hold the last reading briefly so the
-    /// "object found" state doesn't flicker.
-    private var lastObjectDepth: (value: Float, time: TimeInterval)?
-    /// Last valid distance, kept even after the object is "lost", so a
-    /// reading that vanished because the phone got too close can be told apart.
-    private var lastValidObjectDepth: Float?
-    private static let depthHoldSeconds: TimeInterval = 0.75
-
     func start(label: String, notes: String?, referenceMM: [Float]?) throws {
         guard let frame = session?.currentFrame else { throw RecorderError.noFace }
-        if mode == .object {
-            guard case .normal = frame.camera.trackingState else { throw RecorderError.noObject }
-            // Use the measured distance when there is one, otherwise assume the
-            // recommended 27 cm. Reconstruction finds the object on its own.
-            let measured = frame.capturedDepthData.flatMap({ Self.centerDepth($0) })
-                ?? lastObjectDepth.flatMap({ frame.timestamp - $0.time < 2 ? $0.value : nil })
-            let d = measured.map { min(max($0, 0.15), 0.5) } ?? 0.27
-            // The object's center sits a little behind the surface we aim at.
-            let p = frame.camera.transform * SIMD4<Float>(0, 0, -(d + 0.03), 1)
-            objectCenter = SIMD3(p.x, p.y, p.z)
-        } else {
-            guard let face = Self.face(in: frame) else { throw RecorderError.noFace }
-            headInWorld = face.transform
-            headSamples = [SIMD3(face.transform.columns.3.x, face.transform.columns.3.y, face.transform.columns.3.z)]
-            headLocked = false
-        }
+        guard let face = Self.face(in: frame) else { throw RecorderError.noFace }
+        headInWorld = face.transform
+        headSamples = [SIMD3(face.transform.columns.3.x, face.transform.columns.3.y, face.transform.columns.3.z)]
+        headLocked = false
         let depthSize = frame.capturedDepthData.map {
             (CVPixelBufferGetWidth($0.depthDataMap), CVPixelBufferGetHeight($0.depthDataMap))
         } ?? (640, 480)
@@ -193,8 +168,8 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             imageHeight: Int(frame.camera.imageResolution.height),
             depthWidth: depthSize.0, depthHeight: depthSize.1,
             // Head frame origin is the center of the head; the face surface is in
-            // front of it. Object poses are stored relative to the object's center.
-            focusPoint: mode == .object ? SIMD3(0, 0, 0) : SIMD3(0, 0, 0.06),
+            // front of it.
+            focusPoint: SIMD3(0, 0, 0.06),
             groundHeight: nil)
         self.folder = folder
         selector = KeyframeSelector(minTranslation: 0.02, minRotationDegrees: 6, minInterval: 0.15)
@@ -232,11 +207,6 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let face = Self.face(in: frame)
         if (face != nil) != faceVisible { faceVisible = face != nil }
-
-        if mode == .object {
-            handleObjectFrame(frame)
-            return
-        }
 
         // Camera pose in the head's coordinate frame.
         let cameraToHead: simd_float4x4
@@ -310,74 +280,6 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
                                   recording: isRecording, coverage: coverage))
 
         record(frame, cameraToHead: cameraToHead, eye: eye)
-    }
-
-    /// Object mode: the object stays put and the phone moves around it,
-    /// screen side facing the object. Poses come from world tracking and are
-    /// stored relative to the object's center (gravity-aligned, y up).
-    private func handleObjectFrame(_ frame: ARFrame) {
-        guard case .normal = frame.camera.trackingState else {
-            setGuidance(isRecording ? "Tracking lost. Hold still and point back at the object" : "Move very slowly so tracking can catch up")
-            return
-        }
-        var d: Float?
-        if let depth = frame.capturedDepthData {
-            if let measured = Self.centerDepth(depth) {
-                lastObjectDepth = (measured, frame.timestamp)
-                lastValidObjectDepth = measured
-                d = measured
-            } else if let last = lastObjectDepth, frame.timestamp - last.time < Self.depthHoldSeconds {
-                d = last.value   // one empty reading isn't enough to say the object is gone
-            } else {
-                lastObjectDepth = nil
-            }
-        } else if let last = lastObjectDepth, frame.timestamp - last.time < Self.depthHoldSeconds {
-            d = last.value
-        }
-        if let d, distance.map({ abs($0 - d) > 0.005 }) ?? true { distance = d }
-        if (d != nil) != faceVisible { faceVisible = d != nil }
-
-        let center = objectCenter ?? .zero
-        var cameraToObject = frame.camera.transform
-        cameraToObject.columns.3 -= SIMD4(center, 0)
-        let eye = SIMD3(cameraToObject.columns.3.x, cameraToObject.columns.3.y, cameraToObject.columns.3.z)
-        let turnSpeed = angularSpeed(eye: eye, time: frame.timestamp)
-
-        if isRecording {
-            let dir = normalize(eye)
-            var c = coverage
-            if asin(max(-1, min(1, dir.y))) * 180 / .pi > 50 {
-                c.enter("top")
-            } else {
-                let yaw = atan2(dir.x, dir.z) * 180 / .pi + 180   // 0...360
-                // Ignore the 5 degrees at each sector edge so jitter doesn't count as a visit.
-                let inSector = yaw.truncatingRemainder(dividingBy: 45)
-                if inSector > 5 && inSector < 40 { c.enter("s\(Int(yaw / 45) % 8)") }
-            }
-            if c != coverage { coverage = c }
-        }
-        setGuidance(Self.objectGuidance(turnSpeed: turnSpeed, recording: isRecording, coverage: coverage))
-        if isRecording { record(frame, cameraToHead: cameraToObject, eye: eye) }
-    }
-
-    /// Object mode guidance. No distance or "object found" prompts: the
-    /// center depth reading can't tell the object from the table it sits on,
-    /// so those prompts were often wrong. Just pace and coverage.
-    static func objectGuidance(turnSpeed: Float, recording: Bool, coverage c: Coverage) -> String {
-        if !recording {
-            return "Hold the phone 25 to 30 cm (10 to 12 in) from the object and make sure it's on the screen. Then tap record."
-        }
-        if turnSpeed > 50 { return "Slow down, move very slowly" }
-        let firstLap = Coverage.objectRegions.filter { c.count($0) < 1 }.count
-        let secondLap = Coverage.objectRegions.filter { c.count($0) < 2 }.count
-        if firstLap > 0 {
-            return firstLap > 6 ? "Move very slowly around the object, and keep it on the screen" : "Keep circling very slowly, \(firstLap) more sides to go"
-        }
-        if secondLap > 0 {
-            return secondLap == 8 ? "That's one lap. Go around once more, very slowly." : "Keep going on the second lap, \(secondLap) more sides"
-        }
-        if c.count("top") < 1 { return "Now raise the phone and look down at it from above" }
-        return "Got it all, twice around. Tap stop."
     }
 
     /// Saves depth, pose and (for keyframes) a photo for one frame.
@@ -491,8 +393,6 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             case "right": return pass > 1 ? "And over to the right ear" : "Now over to the right ear"
             default: return pass > 1 ? "Above the head one more time" : "Hold the phone above the head, looking down"
             }
-        case .object:
-            return objectGuidance(turnSpeed: turnSpeed, recording: recording, coverage: c)
         }
     }
 

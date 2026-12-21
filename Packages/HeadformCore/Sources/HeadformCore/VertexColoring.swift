@@ -59,7 +59,7 @@ public struct RGBAImage: Sendable {
 }
 
 /// Projects keyframe photos onto mesh vertices. Each view contributes only
-/// where the vertex is visible (checked against that frame's LiDAR depth),
+/// where the vertex is visible (checked against that frame's depth),
 /// weighted strongly toward head-on, close, sharp views so detail is not
 /// averaged away.
 public struct ColorAccumulator {

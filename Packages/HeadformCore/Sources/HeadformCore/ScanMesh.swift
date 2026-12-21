@@ -2,7 +2,7 @@ import simd
 
 /// A triangle mesh with per-vertex normals and colors. Units are meters,
 /// in ARKit world space (y up). Triangles wind counter-clockwise when seen
-/// from outside the object.
+/// from outside the surface.
 public struct ScanMesh: Sendable {
     public var positions: [SIMD3<Float>]
     public var normals: [SIMD3<Float>]

@@ -22,7 +22,7 @@ OPTIONS
   --min-weight W     minimum fused weight for a surface (default 2)
   --confidence 0|1|2 lowest ARKit depth confidence to fuse (default 1)
   --keep-ground      do not cut away the table or floor
-  --keep-all         keep every piece, not just the scanned object
+  --keep-all         keep every piece, not just the scanned head
   --no-color         skip projecting photo colors
   --no-align         use recorded poses as-is (skip ICP alignment)
   --no-fill          leave holes open (face scans fill small holes on the face,
@@ -72,7 +72,7 @@ while i < args.count {
     case "--min-weight": options.minWeight = Float(value()) ?? options.minWeight
     case "--confidence": options.fusion.minConfidence = UInt32(value()) ?? 1
     case "--keep-ground": options.removeGround = false
-    case "--keep-all": options.isolateObject = false
+    case "--keep-all": options.isolateSubject = false
     case "--no-color": options.colorize = false
     case "--no-align": options.refinePoses = false
     case "--keep-shoulders": options.keepShoulders = true

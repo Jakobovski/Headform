@@ -6,7 +6,7 @@ import simd
 /// placed at the mean of its edge crossings. Every sign-changing grid edge
 /// emits one quad joining the four cells around it. Compared to Marching
 /// Cubes this gives far fewer slivers and a naturally smooth, closed mesh,
-/// which suits noisy LiDAR fusion well.
+/// which suits noisy depth-camera fusion well.
 ///
 /// Memory use is two cell slices, so a 512^3 grid streams through without
 /// a full cell index.

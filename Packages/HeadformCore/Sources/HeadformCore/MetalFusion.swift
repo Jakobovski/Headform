@@ -23,7 +23,7 @@ public final class MetalTSDFVolume: @unchecked Sendable {
         /// from the depth neighborhood) and the viewing ray: grazing views
         /// are noisy and smear detail sideways.
         public var angleWeighting = false
-        /// Weight falls with depth squared (LiDAR/TrueDepth noise grows with
+        /// Weight falls with depth squared (TrueDepth noise grows with
         /// z²) instead of 1/z.
         public var depthSquaredFalloff = false
         /// Interpolate depth bilinearly when the 2x2 neighbors agree.

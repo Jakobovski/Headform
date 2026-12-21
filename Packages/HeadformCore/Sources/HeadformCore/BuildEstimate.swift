@@ -42,7 +42,7 @@ public struct BuildProgress: Sendable {
         ("Aligning frames", 25, false),
         ("Refining alignment", 44, false),
         ("Recovering turned-away frames", 4, false),
-        ("Locating object", 8, false),
+        ("Locating head", 8, false),
         ("Fusing depth", 17, false),
         ("Building mesh", 3, false),
         ("Filling holes", 1.5, false),

@@ -4,10 +4,10 @@ import simd
 
 public struct ReconstructionOptions: Sendable {
     /// Pass 1 fuses a large, coarse volume around the focus point to find
-    /// the object. Pass 2 fits a fine volume tightly around it.
+    /// the head. Pass 2 fits a fine volume tightly around it.
     public var coarseVoxelSize: Float = 0.01
     public var coarseExtent: Float = 1.6
-    /// Finest allowed voxel. LiDAR noise is a few mm, but averaging hundreds
+    /// Finest allowed voxel. TrueDepth noise is a few mm, but averaging hundreds
     /// of frames resolves detail below that.
     public var minVoxelSize: Float = 0.001
     /// Fine volume resolution cap per axis (memory is 4 bytes per voxel).
@@ -20,8 +20,9 @@ public struct ReconstructionOptions: Sendable {
     public var minWeight: Float = 2
     public var removeGround = true
     public var groundClearance: Float = 0.003
-    /// Keep only the piece the user aimed at when recording started.
-    public var isolateObject = true
+    /// Keep only the connected piece at the focus point (the head), not
+    /// stray bits of chair, wall or hands.
+    public var isolateSubject = true
     public var smoothingIterations = 4
     /// Fine-volume truncation: this many voxels, at least the floor (meters).
     public var truncationVoxels: Float = 4
@@ -68,11 +69,9 @@ public struct ReconstructionOptions: Sendable {
 
     public init() {}
 
-    /// Close-range preset for front TrueDepth head scans: small volume,
-    /// sub-millimeter voxels, no ground plane, no confidence map.
-    /// Front TrueDepth on a small object standing on a table: fine voxels,
-    /// ground removed, no confidence map.
-    public mutating func applyCloseObjectPreset() {
+    /// Recordings from the retired small-object mode (captureMode "object",
+    /// an item on a table) still open and build with this preset.
+    public mutating func applyLegacyObjectPreset() {
         coarseExtent = 0.8
         coarseVoxelSize = 0.004
         minVoxelSize = 0.0005
@@ -85,12 +84,14 @@ public struct ReconstructionOptions: Sendable {
         // World tracking can lose track and relocalize centimeters away when
         // the phone is close to a table; align frames on the depth itself.
         if refinePoses == nil { refinePoses = true }
-        // Align on the object and the table around it (poses are relative
-        // to the object's center), not the whole room.
+        // Align on the item and the table around it (poses are relative
+        // to its center), not the whole room.
         refinement.regionMin = SIMD3(-0.25, -0.2, -0.25)
         refinement.regionMax = SIMD3(0.25, 0.3, 0.25)
     }
 
+    /// Close-range preset for front TrueDepth face and head scans: small
+    /// volume, sub-millimeter voxels, no ground plane, no confidence map.
     public mutating func applyFacePreset(fullHead: Bool = false) {
         coarseExtent = 0.6
         coarseVoxelSize = 0.004
@@ -196,7 +197,7 @@ public enum Reconstruction {
                     options.cropMax = SIMD3(0.28, 0.17, 0.17)
                     options.coarseExtent = 0.9   // the coarse pass must reach the shoulders
                 }
-            case "object": options.applyCloseObjectPreset()
+            case "object": options.applyLegacyObjectPreset()   // old recordings
             default: break
             }
         }
@@ -370,14 +371,14 @@ public enum Reconstruction {
             volume.waitUntilCompleted()
         }
 
-        // Pass 1: coarse volume, locate the object and the ground.
+        // Pass 1: coarse volume, locate the head.
         let coarseDim = Int((options.coarseExtent / options.coarseVoxelSize).rounded())
         let coarseExtent = Float(coarseDim) * options.coarseVoxelSize
         var coarseMesh = try timed("coarse") { () throws -> ScanMesh in
             let coarse = try MetalTSDFVolume(dimension: coarseDim, voxelSize: options.coarseVoxelSize,
                                              origin: focus - coarseExtent / 2,
                                              truncation: options.coarseVoxelSize * 3, settings: options.fusion)
-            try fuse(coarse, stage: "Locating object")
+            try fuse(coarse, stage: "Locating head")
             return coarse.withGrid { SurfaceNets.extract($0, minWeight: options.minWeight) }
         }
 
@@ -387,11 +388,11 @@ public enum Reconstruction {
             if let g = ground { coarseMesh.removeTriangles(belowY: g + options.coarseVoxelSize * 1.5) }
         }
         if let lo = options.cropMin, let hi = options.cropMax { coarseMesh.crop(min: lo, max: hi) }
-        if options.isolateObject { coarseMesh.keepComponent(nearestTo: focus) }
-        let objectBounds = coarseMesh.bounds ?? (min: focus - 0.15, max: focus + 0.15)
+        if options.isolateSubject { coarseMesh.keepComponent(nearestTo: focus) }
+        let subjectBounds = coarseMesh.bounds ?? (min: focus - 0.15, max: focus + 0.15)
 
-        // Pass 2: fine volume around the object.
-        let lo = objectBounds.min - options.margin, hi = objectBounds.max + options.margin
+        // Pass 2: fine volume around the head.
+        let lo = subjectBounds.min - options.margin, hi = subjectBounds.max + options.margin
         let side = (hi - lo).max()
         let voxel = max(side / Float(options.maxDimension), options.minVoxelSize)
         let dim = Int((side / voxel).rounded(.up))
@@ -408,7 +409,7 @@ public enum Reconstruction {
             if let g = ground { mesh.removeTriangles(belowY: g + options.groundClearance) }
             mesh.crop(min: lo, max: hi)
             if let cl = options.cropMin, let ch = options.cropMax { mesh.crop(min: cl, max: ch) }
-            if options.isolateObject { mesh.keepComponent(nearestTo: focus) }
+            if options.isolateSubject { mesh.keepComponent(nearestTo: focus) }
             mesh.taubinSmooth(iterations: options.smoothingIterations)
             mesh.recomputeNormals()
         }

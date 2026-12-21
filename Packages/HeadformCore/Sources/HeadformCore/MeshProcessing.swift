@@ -16,7 +16,7 @@ extension ScanMesh {
     }
 
     /// Drops every triangle with a vertex below `y` (world up is +y), e.g.
-    /// the table or floor an object stands on.
+    /// a table or floor under the scan.
     public mutating func removeTriangles(belowY y: Float) {
         var kept: [UInt32] = []
         kept.reserveCapacity(indices.count)
@@ -66,7 +66,7 @@ extension ScanMesh {
         guard !indices.isEmpty else { return }
         let root = componentRoots()
         // Ignore specks: a stray fragment can sit closer to the focus point
-        // than the object itself (e.g. inside a full head).
+        // than the head itself (e.g. inside a full head).
         var size = [Int32: Int]()
         for t in stride(from: 0, to: indices.count, by: 3) { size[root[Int(indices[t])], default: 0] += 1 }
         let minSize = max(1, (size.values.max() ?? 0) / 10)

@@ -1,9 +1,8 @@
 import ARKit
 import SwiftUI
 
-/// What the user wants to scan; picks the guidance. Everything uses the
-/// front TrueDepth camera. The small-object recorder still exists
-/// (CaptureView(mode: .object)) but is not offered: the app is for faces.
+/// What the user wants to scan; picks the guidance. Both use the front
+/// TrueDepth camera.
 enum ScanChoice: String, Identifiable, CaseIterable {
     case face, fullHead
     var id: String { rawValue }
