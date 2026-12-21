@@ -10,9 +10,8 @@ and reused for later versions.
 | Platform | iOS (iPhone only) |
 | Name (30 max) | Headform: 3D Face Scan |
 | Primary language | English (U.S.) |
-| Bundle ID | org.shapeloom.app (kept from the old name; users never see it) |
-| SKU | shapeloom-ios (fixed when the record was made; private) |
-| Apple ID | 6850013719 |
+| Bundle ID | com.minskylabs.headform |
+| SKU | headform-ios |
 | Primary category | Utilities |
 | Secondary category | Graphics & Design |
 | Price | Free, all territories |

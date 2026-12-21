@@ -18,6 +18,23 @@ processing can take a minute, and that's fine.
 Free, open source, no account, no cloud. Your scans never leave your phone
 unless you share them.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/scan-color.jpg" alt="Colored 3D face scan, three-quarter view" width="380">
+  <img src="docs/images/scan-shaded.jpg" alt="The same scan without color, showing the surface detail" width="380">
+</p>
+<p align="center"><em>A face scan recorded and built on an iPhone 16 Pro, with color and as bare geometry.</em></p>
+
+<p align="center">
+  <img src="docs/images/app-viewer.jpg" alt="Spin and zoom the finished model" width="250">
+  <img src="docs/images/app-detail.jpg" alt="Build the model on the phone and export it" width="250">
+  <img src="docs/images/app-library.jpg" alt="Your scans, stored only on your phone" width="250">
+</p>
+
+You can view any scan in your browser: open [`viewer/index.html`](viewer/index.html)
+and drop a `model.ply` onto it.
+
 ## Features
 
 - **Two scan modes.** Your face, or your whole head.
@@ -39,14 +56,6 @@ unless you share them.
 | Your whole head | Sit still while a helper walks the phone all the way around your head |
 
 Both use the front camera, about 30 cm (12 in) away, at 15 depth frames a second.
-
-## Screenshots and examples
-
-<!-- TODO: add app screenshots (docs/images/screenshot-*.png) and example scans -->
-_Coming soon: app screenshots and example scans._
-
-You can view any scan in your browser: open [`viewer/index.html`](viewer/index.html)
-and drop a `model.ply` onto it.
 
 ## Export formats
 
