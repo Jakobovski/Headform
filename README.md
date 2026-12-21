@@ -132,9 +132,9 @@ Run the tests with `swift test --package-path Packages/ShapeloomCore`.
 ## Roadmap
 
 - Textured models (a UV-mapped texture in place of per-vertex color)
-- Hole filling for watertight, print-ready output
+- Hole filling: close every hole in whole-head scans for watertight,
+  print-ready output, and fill only small holes on the face itself in face scans
 - Better handling of blinks and changes of expression during a scan
-- Smaller exports through mesh simplification
 
 ## License
 
