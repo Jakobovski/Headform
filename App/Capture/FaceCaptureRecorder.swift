@@ -28,7 +28,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         var errorDescription: String? {
             switch self {
             case .noFace: return "No face found yet. Hold the phone at arm's length, facing you."
-            case .noObject: return "Can't see the object yet. Point the screen side of the phone at it, 20 to 40 cm (8 to 16 in) away, and wait a second for tracking."
+            case .noObject: return "Can't see the object yet. Point the screen side of the phone at it, 25 to 40 cm (10 to 16 in) away, and wait a second for tracking."
             }
         }
     }
@@ -141,6 +141,9 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     /// so most frames carry no depth. Hold the last reading briefly so the
     /// "object found" state doesn't flicker.
     private var lastObjectDepth: (value: Float, time: TimeInterval)?
+    /// Last valid distance, kept even after the object is "lost", so a
+    /// reading that vanished because the phone got too close can be told apart.
+    private var lastValidObjectDepth: Float?
     private static let depthHoldSeconds: TimeInterval = 0.75
 
     func start(label: String, notes: String?, referenceMM: [Float]?) throws {
@@ -283,6 +286,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if let depth = frame.capturedDepthData {
             if let measured = Self.centerDepth(depth) {
                 lastObjectDepth = (measured, frame.timestamp)
+                lastValidObjectDepth = measured
                 d = measured
             } else if let last = lastObjectDepth, frame.timestamp - last.time < Self.depthHoldSeconds {
                 d = last.value   // one empty reading isn't enough to say the object is gone
@@ -314,13 +318,20 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             }
             if c != coverage { coverage = c }
         }
-        setGuidance(Self.objectGuidance(distance: d, turnSpeed: turnSpeed, recording: isRecording, coverage: coverage))
+        setGuidance(Self.objectGuidance(distance: d, turnSpeed: turnSpeed, recording: isRecording, coverage: coverage,
+                                        lastSeen: lastValidObjectDepth))
         if isRecording { record(frame, cameraToHead: cameraToObject, eye: eye) }
     }
 
-    static func objectGuidance(distance d: Float?, turnSpeed: Float, recording: Bool, coverage c: Coverage) -> String {
-        guard let d else { return "Point the screen side of the phone at the object" }
-        if d < 0.18 { return "A little farther away" }
+    static func objectGuidance(distance d: Float?, turnSpeed: Float, recording: Bool, coverage c: Coverage,
+                               lastSeen: Float? = nil) -> String {
+        guard let d else {
+            // TrueDepth returns nothing when it's too close, which looks the
+            // same as "no object". If the last reading was near, say so.
+            if let lastSeen, lastSeen < 0.25 { return "Too close. Move the phone back" }
+            return "Point the screen side of the phone at the object"
+        }
+        if d < 0.22 { return "Too close. Move the phone back a little" }
         if d > 0.45 { return "Bring the phone a bit closer to the object" }
         if !recording { return "Good distance. Tap record, then circle slowly around the object." }
         if turnSpeed > 50 { return "Slow down a little" }

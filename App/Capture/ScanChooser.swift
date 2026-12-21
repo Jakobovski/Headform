@@ -19,7 +19,7 @@ enum ScanChoice: String, Identifiable, CaseIterable {
         switch self {
         case .face: return "Uses the front camera. Hold the phone still and turn your head. The most detailed option."
         case .fullHead: return "Uses the front camera. Keep your head still and move the phone all the way around it, including behind."
-        case .smallObject: return "Uses the front camera (the selfie side), 20 to 40 cm (8 to 16 in) away. For things up to about shoe size: toys, tools, glasses, a mug."
+        case .smallObject: return "Uses the front camera (the selfie side), 25 to 40 cm (10 to 16 in) away. For things up to about shoe size: toys, tools, glasses, a mug."
         case .largeObject: return "Uses the rear camera (LiDAR), 30 cm to 1.5 m (1 to 5 ft) away. For bigger things: a chair, a backpack, a bike helmet."
         }
     }

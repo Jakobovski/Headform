@@ -189,7 +189,7 @@ struct CaptureView: View {
     private var helpText: String {
         switch recorder.mode {
         case .object:
-            return "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 20 to 40 cm (8 to 16 in) away. Tap record, then slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
+            return "Put the object on a table with some space around it. Small objects use the front camera, so hold the phone with the screen facing the object, 25 to 40 cm (10 to 16 in) away. Tap record, then slowly circle all the way around it twice and finish by looking down from above. You won't see the screen, so listen for the voice."
         case .face:
             return "Stay close: hold the phone 25 to 40 cm (10 to 16 in) from your face, in even light. Tap record, then slowly turn your head left, right, up and down, then do it all once more, while keeping the phone still. Shapeloom tells you out loud what to do next."
         case .fullHead:
