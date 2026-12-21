@@ -25,6 +25,10 @@ public struct ReconstructionOptions: Sendable {
     public var smoothingIterations = 4
     public var colorize = true
     public var colorImageMaxDimension = 1920
+    /// Re-align every depth frame to the model (ICP) before fusing, and skip
+    /// frames that don't fit. nil: on for face and head scans.
+    public var refinePoses: Bool?
+    public var refinement = PoseRefinement.Settings()
 
     /// Optional region of interest in recording coordinates; geometry
     /// outside is discarded before the fine pass.
@@ -60,6 +64,7 @@ public struct ReconstructionOptions: Sendable {
         fusion.minDepth = 0.12
         fusion.maxDepth = 0.8
         fusion.minConfidence = 0
+        if refinePoses == nil { refinePoses = true }
         // Head frame (ARFaceAnchor): origin near the head's center, +y up,
         // +z out of the face. Keep head and neck, drop shoulders and room.
         cropMin = SIMD3(-0.12, -0.17, fullHead ? -0.18 : -0.13)
@@ -84,6 +89,8 @@ public struct ReconstructionReport: Codable, Sendable {
     public var sizeErrorMM: Float?
     public var groundHeight: Float?
     public var watertight: Bool
+    /// Frames kept after pose refinement (nil when refinement was off or fell back).
+    public var alignedFrameCount: Int?
     public var stageSeconds: [String: Double]
 }
 
@@ -112,10 +119,32 @@ public enum Reconstruction {
         guard !frames.isEmpty else { throw CaptureError.noFrames }
         let focus = manifest.focus
 
+        // Pose refinement: recorded poses are only a starting guess.
+        var poses = frames.map(\.cameraToWorldMatrix)
+        var use = [Bool](repeating: true, count: frames.count)
+        var refinedCount: Int?
+        if options.refinePoses == true {
+            let result = try timed("align") {
+                try PoseRefinement.refine(initialPoses: poses, settings: options.refinement,
+                                          progress: { progress("Aligning frames", $0) }) { i in
+                    (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+                }
+            }
+            // Keep the recorded poses if alignment found almost nothing to work with.
+            if result.acceptedCount >= max(10, frames.count / 5) {
+                poses = result.poses
+                use = result.accepted
+                refinedCount = result.acceptedCount
+            }
+        }
+        var refinedPose: [Int: simd_float4x4] = [:]
+        for (i, frame) in frames.enumerated() where use[i] { refinedPose[frame.index] = poses[i] }
+
         func fuse(_ volume: MetalTSDFVolume, stage: String) throws {
             for (i, frame) in frames.enumerated() {
+                guard use[i] else { continue }
                 let depth = try manifest.loadDepth(frame, in: folder)
-                volume.integrate(depth, cameraToWorld: frame.cameraToWorldMatrix,
+                volume.integrate(depth, cameraToWorld: poses[i],
                                  depthIntrinsics: frame.depthIntrinsics(in: manifest))
                 if i % 32 == 31 { volume.waitUntilCompleted() } // bound queued GPU memory
                 progress(stage, Double(i + 1) / Double(frames.count))
@@ -167,7 +196,8 @@ public enum Reconstruction {
         }
         guard mesh.triangleCount > 0 else { throw CaptureError.noGeometry }
 
-        let keyframes = manifest.frames.filter { $0.imageFile != nil }
+        // Keyframes whose frame was rejected by alignment would paint the wrong colors.
+        let keyframes = manifest.frames.filter { $0.imageFile != nil && (refinedCount == nil || refinedPose[$0.index] != nil) }
         #if canImport(ImageIO)
         if options.colorize, !keyframes.isEmpty {
             try timed("color") {
@@ -182,7 +212,7 @@ public enum Reconstruction {
                         acc.add(mesh: mesh, image: image,
                                 imageIntrinsics: kf.intrinsics(scaledBy: Float(image.width) / Float(manifest.imageWidth)),
                                 depth: depth, depthIntrinsics: kf.depthIntrinsics(in: manifest),
-                                cameraToWorld: kf.cameraToWorldMatrix,
+                                cameraToWorld: refinedPose[kf.index] ?? kf.cameraToWorldMatrix,
                                 quality: 0.25 + 0.75 * kf.sharpness / maxSharpness)
                     }
                     progress("Coloring", Double(i + 1) / Double(keyframes.count))
@@ -205,7 +235,8 @@ public enum Reconstruction {
             voxelSizeMM: voxel * 1000, dimension: dim,
             vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount,
             sizeMM: sizeMM, referenceMM: manifest.referenceDimensionsMM, sizeErrorMM: sizeError,
-            groundHeight: ground, watertight: mesh.isWatertight, stageSeconds: timings)
+            groundHeight: ground, watertight: mesh.isWatertight,
+            alignedFrameCount: refinedCount, stageSeconds: timings)
         return (mesh, report)
     }
 

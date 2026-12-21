@@ -62,6 +62,7 @@ while i < args.count {
     case "--keep-ground": options.removeGround = false
     case "--keep-all": options.isolateObject = false
     case "--no-color": options.colorize = false
+    case "--no-align": options.refinePoses = false
     case "--detail": detail = value()
     case "--shaded": shaded = true
     case "-h", "--help": print(usage); exit(0)
@@ -93,6 +94,7 @@ func describe(_ r: ReconstructionReport) -> String {
     let size = r.sizeMM.map { String(format: "%.1f", $0) }.joined(separator: " x ")
     var s = "\(r.triangleCount) triangles, voxel \(String(format: "%.2f", r.voxelSizeMM)) mm, size \(size) mm"
     if let e = r.sizeErrorMM { s += ", size error \(String(format: "%.1f", e)) mm" }
+    if let a = r.alignedFrameCount { s += ", \(a)/\(r.frameCount) frames aligned" }
     return s
 }
 

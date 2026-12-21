@@ -95,6 +95,9 @@ struct RecordingDetailView: View {
                 Section("Result") {
                     LabeledContent("Triangles", value: report.triangleCount.formatted())
                     LabeledContent("Voxel size", value: String(format: "%.2f mm", report.voxelSizeMM))
+                    if let aligned = report.alignedFrameCount {
+                        LabeledContent("Frames aligned", value: "\(aligned) of \(report.frameCount)")
+                    }
                     LabeledContent("Size", value: report.sizeMM.map { String(format: "%.0f", $0) }.joined(separator: " × ") + " mm")
                     if let e = report.sizeErrorMM {
                         LabeledContent("Size error", value: String(format: "%.1f mm", e))

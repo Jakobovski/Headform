@@ -223,6 +223,23 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
                 }
             }
             if !headLocked && (headSamples.count >= 8 || elapsed > 1.5) { headLocked = true }
+            if headLocked, let face {
+                // The head drifts a little as people reach around. Whenever the
+                // face is seen nearly head-on (where the anchor is reliable),
+                // follow it smoothly; elsewhere keep the last good estimate.
+                let toCamera = face.transform.inverse * frame.camera.transform
+                let dir = normalize(SIMD3(toCamera.columns.3.x, toCamera.columns.3.y, toCamera.columns.3.z))
+                if abs(atan2(dir.x, dir.z)) < 0.35 && abs(asin(max(-1, min(1, dir.y)))) < 0.35, var current = headInWorld {
+                    let target = face.transform
+                    current.columns.3 = current.columns.3 + 0.3 * (target.columns.3 - current.columns.3)
+                    let q = simd_slerp(simd_quatf(current), simd_quatf(target), 0.3)
+                    let r = simd_float3x3(q)
+                    current.columns.0 = SIMD4(r.columns.0, 0)
+                    current.columns.1 = SIMD4(r.columns.1, 0)
+                    current.columns.2 = SIMD4(r.columns.2, 0)
+                    headInWorld = current
+                }
+            }
             cameraToHead = (headInWorld ?? head).inverse * frame.camera.transform
         } else if let face {
             cameraToHead = face.transform.inverse * frame.camera.transform
