@@ -1,10 +1,10 @@
-"""Render the README's looping turntable GIF from a finished scan.
+"""Render the README's looping turntable (.webp or .gif) from a finished scan.
 
     swift build -c release --package-path Packages/HeadformCore
-    python3 scripts/turntable.py MODEL.ply docs/images/scan-turntable.gif \
+    python3 scripts/turntable.py MODEL.ply docs/images/scan-turntable.webp \
         --center=-0.008,0.02,-0.08 --radius 0.23
 
-MODEL.ply is a `headform reconstruct` result (with model_texture.jpg beside it). Needs macOS, Pillow and ffmpeg. --swing 80 turns side to
+MODEL.ply is a `headform reconstruct` result (with model_texture.jpg beside it). Needs macOS and Pillow, and ffmpeg for GIFs. --swing 80 turns side to
 side instead of all the way around; --shaded leaves the color off.
 """
 import argparse, math, pathlib, subprocess, tempfile
@@ -16,10 +16,11 @@ p.add_argument("out")
 p.add_argument("--center", default="0,0,0", help="point to turn around, in meters")
 p.add_argument("--radius", type=float, default=0.23, help="how much fits in view, in meters")
 p.add_argument("--pitch", type=float, default=0.05)
-p.add_argument("--frames", type=int, default=72)
-p.add_argument("--fps", type=float, default=12.5)
-p.add_argument("--size", type=int, default=420, help="GIF width and height in pixels")
-p.add_argument("--colors", type=int, default=160)
+p.add_argument("--frames", type=int, default=150)
+p.add_argument("--fps", type=float, default=25)
+p.add_argument("--size", type=int, default=420, help="width and height in pixels")
+p.add_argument("--colors", type=int, default=160, help="GIF palette size")
+p.add_argument("--quality", type=int, default=75, help="WebP quality")
 p.add_argument("--swing", type=float, help="swing this many degrees each way instead of a full turn")
 p.add_argument("--shaded", action="store_true")
 a = p.parse_args()
@@ -44,7 +45,11 @@ with tempfile.TemporaryDirectory() as tmp:
         for j in range(len(part)):
             im.crop((j * w, 0, (j + 1) * w, im.height)).resize((a.size, a.size), Image.LANCZOS).save(f"{tmp}/f{done:03}.png")
             done += 1
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(a.fps), "-i", f"{tmp}/f%03d.png", "-filter_complex",
-                    f"split[x][y];[x]palettegen=max_colors={a.colors}:stats_mode=full[p];[y][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
-                    "-loop", "0", a.out], check=True)
+    frames = [Image.open(f"{tmp}/f{i:03}.png") for i in range(n)]
+    if a.out.endswith(".webp"):
+        frames[0].save(a.out, save_all=True, append_images=frames[1:], duration=round(1000 / a.fps), loop=0, quality=a.quality, method=6)
+    else:
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(a.fps), "-i", f"{tmp}/f%03d.png", "-filter_complex",
+                        f"split[x][y];[x]palettegen=max_colors={a.colors}:stats_mode=full[p];[y][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+                        "-loop", "0", a.out], check=True)
 print(f"{a.out}: {pathlib.Path(a.out).stat().st_size / 1e6:.1f} MB, {n} frames, {n / a.fps:.1f} s")

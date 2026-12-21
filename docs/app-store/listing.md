@@ -48,9 +48,10 @@ Spoken guidance tells you when to turn, tilt, slow down or come back to the
 center, because you can't see the screen while scanning yourself.
 
 DETAILED MODELS
-Every depth frame is aligned and fused into a fine, sub-millimeter mesh, and
-the colors come from the sharpest photos of your scan. It all runs on your
-iPhone.
+A lot of work went into the reconstruction algorithm. Headform records first,
+then uses the whole recording: it lines up hundreds of depth frames with each
+other, merges them into one surface, and paints it from your sharpest photos.
+The eyes get a step of their own to keep them sharp. It all runs on your iPhone.
 
 SHARE AND PRINT
 • USDZ for Messages, Mail and AR Quick Look
@@ -121,7 +122,7 @@ Store Connect).
 >    tap the red record button, and follow the spoken prompts: turn your head
 >    slowly left and right, then tilt it up and down (about 30 seconds). Tap
 >    the button again to stop.
-> 2. Open the scan in the list and tap the build button (a few minutes).
+> 2. Open the scan in the list and tap "Build 3D model" (a few minutes).
 >    Then rotate and zoom the model, and export it with "Send this scan"
 >    (USDZ, STL, OBJ, PLY, GLB, or all as a .zip).
 >

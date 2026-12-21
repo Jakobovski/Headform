@@ -93,7 +93,9 @@ enum MeshRenderer {
             let a = yaw * .pi / 180
             let eye = center + SIMD3(sin(a), pitch, cos(a)) * distance
             camera.position = SCNVector3(eye.x, eye.y, eye.z)
-            camera.look(at: SCNVector3(center.x, center.y, center.z))
+            // Name the up direction: plain look(at:) keeps the camera's current
+            // one, so the views would roll a little more with every step.
+            camera.look(at: SCNVector3(center.x, center.y, center.z), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
             let image = renderer.snapshot(atTime: 0, with: CGSize(width: size, height: size), antialiasingMode: .multisampling4X)
             image.draw(in: NSRect(x: i * size, y: 0, width: size, height: size))
         }

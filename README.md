@@ -12,6 +12,11 @@
 on the front of your iPhone to record your face from every side, then builds a
 detailed, full-color 3D model right on the phone.
 
+A lot of work went into the reconstruction algorithm. Headform records first,
+then uses the whole recording: it lines up hundreds of depth frames with each
+other, merges them into one surface, and paints it from the sharpest photos.
+The eyes get a step of their own to keep them sharp.
+
 It is free and open source, with no account and no cloud. Your scans stay on
 your iPhone unless you choose to share them.
 
@@ -22,7 +27,7 @@ your iPhone unless you choose to share them.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/scan-turntable.gif" alt="Whole-head 3D scan turning all the way around" width="420">
+  <img src="docs/images/scan-turntable.webp" alt="Whole-head 3D scan turning all the way around" width="460">
 </p>
 
 <p align="center">
@@ -46,7 +51,7 @@ your iPhone unless you choose to share them.
 - **Spoken guidance.** The app tells you out loud where to turn next and when
   to slow down, so you never need to look at the screen while scanning.
 - **Detailed models.** Hundreds of depth frames are aligned and merged into a
-  single surface with sub-millimeter resolution.
+  single surface, with a resolution of 0.8 mm for a face scan.
 - **Photo texture.** The sharpest photos are painted onto the model as a
   high-resolution texture (about 0.2 mm per pixel on a face), so skin,
   eyebrows and eyes look like the photos.
