@@ -29,6 +29,9 @@ public struct ReconstructionOptions: Sendable {
     /// frames that don't fit. nil: on for face and head scans.
     public var refinePoses: Bool?
     public var refinement = PoseRefinement.Settings()
+    /// After frame-by-frame alignment, re-align every kept frame to the
+    /// TSDF fused from all of them (needs a refinement region). nil: off.
+    public var globalRefinement: GlobalRefinement.Settings?
 
     /// Optional region of interest in recording coordinates; geometry
     /// outside is discarded before the fine pass.
@@ -79,6 +82,11 @@ public struct ReconstructionOptions: Sendable {
         // Align on the head alone: the neck and shoulders don't turn with it.
         refinement.regionMin = SIMD3(-0.12, -0.12, fullHead ? -0.18 : -0.13)
         refinement.regionMax = SIMD3(0.12, 0.17, 0.17)
+        globalRefinement = GlobalRefinement.Settings()
+        // Face scans (phone still, head turning): the face anchor is steady,
+        // so refine the recorded poses directly. Head scans walk the phone
+        // around the back, where it isn't: start from frame-by-frame ICP.
+        globalRefinement?.start = fullHead ? "icp" : "recorded"
     }
 }
 
@@ -101,6 +109,9 @@ public struct ReconstructionReport: Codable, Sendable {
     public var watertight: Bool
     /// Frames kept after pose refinement (nil when refinement was off or fell back).
     public var alignedFrameCount: Int?
+    /// Mean absolute distance of the kept frames to the global model, per
+    /// refinement round (mm).
+    public var globalResidualMM: [Float]?
     public var stageSeconds: [String: Double]
 }
 
@@ -137,18 +148,59 @@ public enum Reconstruction {
         var poses = frames.map(\.cameraToWorldMatrix)
         var use = [Bool](repeating: true, count: frames.count)
         var refinedCount: Int?
+        var globalResidualMM: [Float]?
         if options.refinePoses == true {
-            let result = try timed("align") {
-                try PoseRefinement.refine(initialPoses: poses, settings: options.refinement,
-                                          progress: { progress("Aligning frames", $0) }) { i in
-                    (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+            let env = ProcessInfo.processInfo.environment
+            var global = options.globalRefinement
+            if env["SHAPELOOM_GLOBAL"] == "0" { global = nil }
+            if let v = env["SHAPELOOM_GLOBAL_START"] { global?.start = v }
+            if let v = env["SHAPELOOM_GLOBAL_ROUNDS"].flatMap(Int.init) { global?.rounds = v }
+            if let v = env["SHAPELOOM_GLOBAL_DROP"].flatMap(Float.init) { global?.dropWorst = v }
+            let region = options.refinement.regionMin.flatMap { lo in options.refinement.regionMax.map { (lo, $0) } }
+            if region == nil { global = nil }
+
+            // Frame-by-frame alignment, unless the global refinement starts
+            // from the recorded poses (face scans: the face anchor is steady,
+            // and sequential ICP only adds drift there).
+            if global?.start != "recorded" {
+                let result = try timed("align") {
+                    try PoseRefinement.refine(initialPoses: poses, settings: options.refinement,
+                                              progress: { progress("Aligning frames", $0) }) { i in
+                        (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+                    }
+                }
+                // Keep the recorded poses if alignment found almost nothing to work with.
+                if result.acceptedCount >= max(10, frames.count / 5) {
+                    poses = result.poses
+                    use = result.accepted
+                    refinedCount = result.acceptedCount
+                } else {
+                    global = nil
                 }
             }
-            // Keep the recorded poses if alignment found almost nothing to work with.
-            if result.acceptedCount >= max(10, frames.count / 5) {
+
+            if let g = global, let (lo, hi) = region {
+                let result = try timed("global") {
+                    try GlobalRefinement.refine(poses: poses, use: use, regionMin: lo, regionMax: hi,
+                                                fusion: options.fusion, settings: g,
+                                                progress: { progress("Refining alignment", $0) }) { i in
+                        (try manifest.loadDepth(frames[i], in: folder), frames[i].depthIntrinsics(in: manifest))
+                    }
+                }
                 poses = result.poses
-                use = result.accepted
-                refinedCount = result.acceptedCount
+                // Frames that still fit worst (blinks, expressions, bad
+                // tracking) are left out of the final model.
+                let kept = result.frameResidualMM.enumerated().filter { use[$0.offset] && $0.element.isFinite }
+                if g.dropWorst > 0, kept.count > 20 {
+                    let sorted = kept.map(\.element).sorted()
+                    let cut = sorted[min(sorted.count - 1, Int(Float(sorted.count) * (1 - g.dropWorst)))]
+                    for (i, r) in result.frameResidualMM.enumerated() where r > cut || !r.isFinite { use[i] = false }
+                }
+                refinedCount = use.filter { $0 }.count
+                globalResidualMM = result.meanResidualMM
+                if env["SHAPELOOM_DEBUG_ALIGN"] != nil {
+                    FileHandle.standardError.write("global residual mm per round: \(result.meanResidualMM)\n".data(using: .utf8)!)
+                }
             }
         }
         var refinedPose: [Int: simd_float4x4] = [:]
@@ -250,7 +302,7 @@ public enum Reconstruction {
             vertexCount: mesh.vertexCount, triangleCount: mesh.triangleCount,
             sizeMM: sizeMM, referenceMM: manifest.referenceDimensionsMM, sizeErrorMM: sizeError,
             groundHeight: ground, watertight: mesh.isWatertight,
-            alignedFrameCount: refinedCount, stageSeconds: timings)
+            alignedFrameCount: refinedCount, globalResidualMM: globalResidualMM, stageSeconds: timings)
         return (mesh, report)
     }
 

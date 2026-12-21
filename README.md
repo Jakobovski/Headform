@@ -100,6 +100,12 @@ the face anchor can be centimeters off, and people move their head while
 reaching around. Every depth frame is re-aligned to the model built from the
 frames before it (point-to-plane ICP with projective association, as in
 KinectFusion). Frames that don't fit are dropped instead of smeared in.
+Then every kept frame is aligned again, this time to one global model: a
+TSDF fused from all of them, using its signed distance as the residual
+(sub-voxel, no drift), for a few rounds of re-fusing and re-aligning. Face
+scans (phone still, head turning) skip the frame-by-frame step: the face
+anchor is steady there, and sequential ICP only adds drift, which showed up
+as cracked, lumpy skin.
 
 **Fusion** is a dense truncated signed distance volume updated on the GPU
 (Metal, compiled at runtime so the same code runs on iPhone and Mac). Each

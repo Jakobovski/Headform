@@ -61,6 +61,40 @@ final class PoseRefinementTests: XCTestCase {
         }
     }
 
+    #if canImport(Metal)
+    func testGlobalRefinementPullsOutliersOntoTheModel() throws {
+        let k = SIMD4<Float>(130, 130, 80, 60)
+        let truth = (0..<10).map { i -> simd_float4x4 in
+            let a = Float(i) * 0.12 - 0.5
+            return lookAtOrigin(from: SIMD3(0.3 * sin(a), 0.015 * Float(i - 5), 0.3 * cos(a)))
+        }
+        let depths = truth.map { renderDepth($0, k: k) }
+        // Most poses are right; three are off by 2-3 mm and about half a degree.
+        var recorded = truth
+        let wrong = [2, 5, 8]
+        for (n, i) in wrong.enumerated() {
+            let rot = simd_float4x4(simd_quatf(angle: 0.008, axis: normalize(SIMD3(1, Float(n), 1))))
+            recorded[i] = rot * recorded[i]
+            recorded[i].columns.3 += SIMD4(0.002, -0.0015 * Float(n), 0.001, 0)
+        }
+        var settings = GlobalRefinement.Settings()
+        settings.pixelStride = 1
+        let result = try GlobalRefinement.refine(
+            poses: recorded, use: [Bool](repeating: true, count: truth.count),
+            regionMin: SIMD3(repeating: -0.15), regionMax: SIMD3(repeating: 0.15),
+            fusion: MetalTSDFVolume.Settings(), settings: settings) { (depths[$0], k) }
+        XCTAssertLessThan(result.meanResidualMM.last!, result.meanResidualMM.first!)
+        // The set as a whole may settle slightly elsewhere (the model is
+        // fused from the same frames); compare in frame 0's terms, which was right.
+        let gauge = truth[0] * result.poses[0].inverse
+        for i in wrong {
+            let before = length(recorded[i].columns.3 - truth[i].columns.3)
+            let after = length((gauge * result.poses[i]).columns.3 - truth[i].columns.3)
+            XCTAssertLessThan(after, before * 0.25, "frame \(i): \(before * 1000) mm -> \(after * 1000) mm")
+        }
+    }
+    #endif
+
     func testCholeskySolve() {
         // A = M^T M for a well-conditioned M; check A x = b.
         let a: [Double] = [4, 1, 0, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,

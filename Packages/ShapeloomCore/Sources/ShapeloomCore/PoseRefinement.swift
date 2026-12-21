@@ -271,7 +271,11 @@ public enum PoseRefinement {
             guard dirty else { return }
             positions.removeAll(keepingCapacity: true)
             normals.removeAll(keepingCapacity: true)
-            for cell in cells.values {
+            // In key order: dictionary order changes from run to run, and
+            // with it which point wins a pixel, which made alignment (and
+            // how many frames it kept) vary between identical runs.
+            for key in cells.keys.sorted() {
+                let cell = cells[key]!
                 let n = cell.n / cell.w
                 let len = length(n)
                 guard len > 0.3 else { continue }   // inconsistent normals: noise
@@ -374,7 +378,7 @@ public enum PoseRefinement {
     }
 
     /// Twist (rotation vector, translation) to a rigid transform.
-    private static func twist(_ x: [Double]) -> simd_float4x4 {
+    static func twist(_ x: [Double]) -> simd_float4x4 {
         let w = SIMD3<Float>(Float(x[0]), Float(x[1]), Float(x[2]))
         let theta = length(w)
         var rot = matrix_identity_float3x3
