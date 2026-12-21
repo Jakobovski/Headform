@@ -171,7 +171,7 @@ public struct ColorAccumulator {
                 let m: Float = c.max()
                 guard m > 20, m < 245 else { continue }
                 photo.append(Int(views[s].photo))
-                color.append(simd.log(c + 4))
+                color.append(SIMD3<Float>(logf(c.x + 4), logf(c.y + 4), logf(c.z + 4)))
             }
             if photo.count > first + 1 {
                 runs.append(first..<photo.count)
@@ -206,7 +206,10 @@ public struct ColorAccumulator {
             }
             if change < 0.002 { break }
         }
-        return gains.map { simd_clamp(simd.exp($0), SIMD3(repeating: 0.4), SIMD3(repeating: 2.5)) }
+        return gains.map { g -> SIMD3<Float> in
+            let factor = SIMD3<Float>(expf(g.x), expf(g.y), expf(g.z))
+            return simd_clamp(factor, SIMD3<Float>(repeating: 0.4), SIMD3<Float>(repeating: 2.5))
+        }
     }
 
     /// Takes the seams out of blended colors. Next to where one photo ends,
