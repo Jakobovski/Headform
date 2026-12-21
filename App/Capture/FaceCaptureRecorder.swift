@@ -376,7 +376,10 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         if isKeyframe, let file = record.imageFile {
             photoInFlight = true
             photoCount += 1
-            let image = CIImage(cvPixelBuffer: frame.capturedImage)
+            // Copy the camera buffer first: holding ARKit's own buffer while the
+            // photo encodes starves its pool and stalls the camera preview.
+            guard let copy = Self.duplicate(frame.capturedImage) else { photoInFlight = false; return }
+            let image = CIImage(cvPixelBuffer: copy)
             let url = folder.appendingPathComponent(file)
             io.async { [ciContext] in
                 try? ciContext.writeHEIFRepresentation(
@@ -538,6 +541,37 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     /// Copies a single-plane Float32 pixel buffer into tightly packed bytes.
+    /// Deep copy of a (bi-planar or single-plane) pixel buffer.
+    static func duplicate(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        var copy: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source),
+                                  CVPixelBufferGetPixelFormatType(source), attrs, &copy) == kCVReturnSuccess,
+              let copy else { return nil }
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(copy, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(copy, [])
+            CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        }
+        if CVPixelBufferIsPlanar(source) {
+            for plane in 0..<CVPixelBufferGetPlaneCount(source) {
+                guard let src = CVPixelBufferGetBaseAddressOfPlane(source, plane),
+                      let dst = CVPixelBufferGetBaseAddressOfPlane(copy, plane) else { return nil }
+                let rows = CVPixelBufferGetHeightOfPlane(source, plane)
+                let srcStride = CVPixelBufferGetBytesPerRowOfPlane(source, plane)
+                let dstStride = CVPixelBufferGetBytesPerRowOfPlane(copy, plane)
+                for y in 0..<rows { memcpy(dst + y * dstStride, src + y * srcStride, min(srcStride, dstStride)) }
+            }
+        } else {
+            guard let src = CVPixelBufferGetBaseAddress(source), let dst = CVPixelBufferGetBaseAddress(copy) else { return nil }
+            let rows = CVPixelBufferGetHeight(source)
+            let srcStride = CVPixelBufferGetBytesPerRow(source), dstStride = CVPixelBufferGetBytesPerRow(copy)
+            for y in 0..<rows { memcpy(dst + y * dstStride, src + y * srcStride, min(srcStride, dstStride)) }
+        }
+        return copy
+    }
+
     static func copyPlane(_ buffer: CVPixelBuffer) -> Data {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }

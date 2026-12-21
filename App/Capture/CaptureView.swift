@@ -98,16 +98,19 @@ struct CaptureView: View {
 
     private var coverageGuide: some View {
         let c = recorder.coverage
+        // Kept light and small: the camera view must stay visible while recording.
         return VStack(spacing: 6) {
             Text(recorder.guidance)
                 .font(.headline)
                 .multilineTextAlignment(.center)
-            HStack(spacing: 14) {
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.8), radius: 3)
+            HStack(spacing: 10) {
                 if recorder.mode == .object {
                     ForEach(FaceCaptureRecorder.Coverage.objectRegions, id: \.self) { r in
                         Circle().fill(Color.green.opacity(0.25 + 0.75 * Double(c.progress(r))))
-                            .overlay(Circle().stroke(.secondary.opacity(0.3)))
-                            .frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(.white.opacity(0.6)))
+                            .frame(width: 12, height: 12)
                     }
                     coverageItem("arrow.down.to.line", c.progress("top", needed: 1))
                 } else if recorder.mode == .face {
@@ -121,9 +124,9 @@ struct CaptureView: View {
                     }
                 }
             }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.black.opacity(0.25), in: Capsule())
         }
-        .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private static func symbol(for side: FaceCaptureRecorder.Coverage.Side) -> String {
@@ -139,13 +142,13 @@ struct CaptureView: View {
     private func coverageItem(_ symbol: String, _ fraction: Float) -> some View {
         let done = fraction >= 1
         return ZStack {
-            Circle().stroke(.secondary.opacity(0.3), lineWidth: 4)
+            Circle().stroke(.white.opacity(0.35), lineWidth: 3)
             Circle().trim(from: 0, to: CGFloat(min(max(fraction, 0), 1)))
-                .stroke(done ? Color.green : Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .stroke(done ? Color.green : Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Image(systemName: done ? "checkmark" : symbol).font(.subheadline.bold())
+            Image(systemName: done ? "checkmark" : symbol).font(.caption.bold()).foregroundStyle(.white)
         }
-        .frame(width: 40, height: 40)
+        .frame(width: 32, height: 32)
     }
 
     private var setupCard: some View {
@@ -227,7 +230,9 @@ struct CaptureView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal)
-        .background(.ultraThinMaterial.opacity(recorder.isRecording || saving ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 20))
+        // No frosted panel while recording: keep the camera view clear.
+        .background(recorder.isRecording || saving ? AnyShapeStyle(Color.black.opacity(0.2)) : AnyShapeStyle(.ultraThinMaterial),
+                    in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func toggleRecording() {
