@@ -183,7 +183,9 @@ struct CaptureView: View {
         }
         .padding(12)
         .frame(maxWidth: 420)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        // See-through, so the camera view stays visible behind it.
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+        .environment(\.colorScheme, .dark)
     }
 
     private var helpText: String {
@@ -231,8 +233,9 @@ struct CaptureView: View {
         .padding(.vertical, 6)
         .padding(.horizontal)
         // No frosted panel while recording: keep the camera view clear.
-        .background(recorder.isRecording || saving ? AnyShapeStyle(Color.black.opacity(0.2)) : AnyShapeStyle(.ultraThinMaterial),
-                    in: RoundedRectangle(cornerRadius: 20))
+        // No panel behind the controls: only the button sits over the camera.
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.6), radius: 2)
     }
 
     private func toggleRecording() {

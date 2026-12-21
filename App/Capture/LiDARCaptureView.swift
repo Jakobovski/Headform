@@ -62,7 +62,7 @@ struct LiDARCaptureView: View {
                     .font(.headline)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(Color.black.opacity(0.35), in: Capsule())
                 if !recorder.isRecording && !saving { setupCard }
                 bottomBar
             }
@@ -126,7 +126,8 @@ struct LiDARCaptureView: View {
                 .foregroundStyle(.secondary)
         }
         .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+        .environment(\.colorScheme, .dark)
     }
 
     private var bottomBar: some View {
@@ -160,7 +161,8 @@ struct LiDARCaptureView: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.6), radius: 2)
     }
 
     private func toggleRecording() {
