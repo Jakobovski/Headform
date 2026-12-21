@@ -174,7 +174,11 @@ public enum Reconstruction {
             default: break
             }
         }
-        let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride)).map { manifest.frames[$0] }
+        // Frames recorded while the face anchor was lost carry only a pose
+        // guess; leave them out unless they are recovered by alignment.
+        let frames = stride(from: 0, to: manifest.frames.count, by: max(1, options.frameStride))
+            .map { manifest.frames[$0] }
+            .filter(\.isPoseTracked)
         guard !frames.isEmpty else { throw CaptureError.noFrames }
         let focus = manifest.focus
 

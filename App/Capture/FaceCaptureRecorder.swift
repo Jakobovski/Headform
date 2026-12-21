@@ -106,6 +106,10 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     /// tracking (rear camera) stays accurate all the way around. So the
     /// person keeps their head still and only the phone moves.
     private var headInWorld: simd_float4x4?
+    /// Face mode: the last tracked camera-to-head pose and face anchor, used
+    /// as the pose guess for frames recorded while the face anchor is lost.
+    private var lastCameraToHead: simd_float4x4?
+    private var lastFaceInWorld: simd_float4x4?
     private var headLocked = false
     private var headSamples: [SIMD3<Float>] = []
 
@@ -124,7 +128,10 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
 
     static func makeConfiguration(for mode: ScanMode = .face) -> ARFaceTrackingConfiguration {
         let config = ARFaceTrackingConfiguration()
-        if mode != .face, ARFaceTrackingConfiguration.supportsWorldTracking { config.isWorldTrackingEnabled = true }
+        // Face mode uses world tracking too: when the face anchor is lost at a
+        // far turn, the phone's own motion still gives a pose guess (head
+        // assumed still since it was last seen) for the frames recorded then.
+        if ARFaceTrackingConfiguration.supportsWorldTracking { config.isWorldTrackingEnabled = true }
         config.maximumNumberOfTrackedFaces = 1
         config.isLightEstimationEnabled = false
         if let best = bestVideoFormat(ARFaceTrackingConfiguration.supportedVideoFormats) { config.videoFormat = best }
@@ -193,6 +200,8 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         selector = KeyframeSelector(minTranslation: 0.02, minRotationDegrees: 6, minInterval: 0.15)
         startTimestamp = nil
         lastDepthTimestamp = -1
+        lastCameraToHead = nil
+        lastFaceInWorld = nil
         depthFrameCount = 0
         photoCount = 0
         elapsed = 0
@@ -267,10 +276,23 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         } else if let face {
             cameraToHead = face.transform.inverse * frame.camera.transform
             if mode == .fullHead { headInWorld = face.transform }
+            if mode == .face { lastCameraToHead = cameraToHead; lastFaceInWorld = face.transform }
         } else {
             // While recording a face, losing sight of it at the end of a turn
-            // is expected: keep the current direction prompt.
-            if isRecording && mode == .face { return }
+            // is expected: keep the current direction prompt, and keep the
+            // depth (the far turns are where the sides and ears are), flagged
+            // as untracked with a pose guess for reconstruction to align.
+            if isRecording && mode == .face {
+                if let last = lastCameraToHead {
+                    var guess = last
+                    if let head = lastFaceInWorld, case .normal = frame.camera.trackingState {
+                        guess = head.inverse * frame.camera.transform
+                    }
+                    let eye = SIMD3(guess.columns.3.x, guess.columns.3.y, guess.columns.3.z)
+                    record(frame, cameraToHead: guess, eye: eye, tracked: false)
+                }
+                return
+            }
             setGuidance(isRecording
                 ? "Move the phone more slowly so tracking can catch up."
                 : "I can't see your face. Hold the phone in front of you.")
@@ -359,7 +381,7 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     /// Saves depth, pose and (for keyframes) a photo for one frame.
-    private func record(_ frame: ARFrame, cameraToHead: simd_float4x4, eye: SIMD3<Float>) {
+    private func record(_ frame: ARFrame, cameraToHead: simd_float4x4, eye: SIMD3<Float>, tracked: Bool = true) {
         guard isRecording, manifest != nil, let folder else { return }
         if startTimestamp == nil { startTimestamp = frame.timestamp }
         elapsed = frame.timestamp - (startTimestamp ?? frame.timestamp)
@@ -369,8 +391,10 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
         lastDepthTimestamp = frame.capturedDepthDataTimestamp
 
         let forward = -SIMD3(cameraToHead.columns.2.x, cameraToHead.columns.2.y, cameraToHead.columns.2.z)
-        let sharpness = Self.sharpness(of: frame.capturedImage)
-        let isKeyframe = !photoInFlight &&
+        // Untracked frames get no photo (its pose is only a guess), so skip
+        // the sharpness pass for them too.
+        let sharpness = tracked ? Self.sharpness(of: frame.capturedImage) : 0
+        let isKeyframe = tracked && !photoInFlight &&
             selector.consider(position: eye, forward: forward, sharpness: sharpness, time: frame.timestamp)
 
         let depth = depthData.depthDataType == kCVPixelFormatType_DepthFloat32
@@ -388,7 +412,8 @@ final class FaceCaptureRecorder: NSObject, ObservableObject, ARSessionDelegate {
             sharpness: sharpness,
             depthIntrinsics: Self.depthIntrinsics(depth, width: CVPixelBufferGetWidth(map), height: CVPixelBufferGetHeight(map)),
             cameraInWorld: frame.camera.transform.flatColumns,
-            faceInWorld: Self.face(in: frame)?.transform.flatColumns)
+            faceInWorld: Self.face(in: frame)?.transform.flatColumns,
+            poseTracked: tracked ? nil : false)
         manifest!.frames.append(record)
         if manifest!.lensDistortion == nil { manifest!.lensDistortion = Self.lensDistortion(depth) }
         depthFrameCount = manifest!.frames.count

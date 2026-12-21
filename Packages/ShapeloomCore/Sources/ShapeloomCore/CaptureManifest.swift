@@ -112,10 +112,17 @@ public struct CaptureFrame: Codable, Sendable {
     public var cameraInWorld: [Float]?
     /// Raw ARKit face anchor pose in world space when the face was tracked (newer recordings).
     public var faceInWorld: [Float]?
+    /// False when the face anchor was lost for this frame (face mode, far
+    /// turns): `cameraToWorld` is then only a guess (the head assumed still
+    /// since it was last seen) and must be aligned before use. Nil means tracked.
+    public var poseTracked: Bool?
+    public var isPoseTracked: Bool { poseTracked ?? true }
 
     public init(index: Int, timestamp: Double, cameraToWorld: [Float], intrinsics: [Float],
                 depthFile: String, confidenceFile: String, imageFile: String?, sharpness: Float,
-                depthIntrinsics: [Float]? = nil, cameraInWorld: [Float]? = nil, faceInWorld: [Float]? = nil) {
+                depthIntrinsics: [Float]? = nil, cameraInWorld: [Float]? = nil, faceInWorld: [Float]? = nil,
+                poseTracked: Bool? = nil) {
+        self.poseTracked = poseTracked
         self.cameraInWorld = cameraInWorld
         self.faceInWorld = faceInWorld
         self.depthIntrinsics = depthIntrinsics

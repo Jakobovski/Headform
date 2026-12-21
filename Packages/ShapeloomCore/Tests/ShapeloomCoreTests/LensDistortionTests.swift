@@ -24,4 +24,17 @@ final class LensDistortionTests: XCTestCase {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         XCTAssertNil(try dec.decode(CaptureManifest.self, from: enc.encode(m)).lensDistortion)
     }
+
+    func testPoseTrackedFlagRoundTripsAndDefaultsToTracked() throws {
+        let tracked = CaptureFrame(index: 0, timestamp: 0, cameraToWorld: [Float](repeating: 0, count: 16), intrinsics: [1, 1, 0, 0],
+                                   depthFile: "d", confidenceFile: "c", imageFile: nil, sharpness: 0)
+        var lost = tracked
+        lost.poseTracked = false
+        let enc = JSONEncoder(), dec = JSONDecoder()
+        let a = try dec.decode(CaptureFrame.self, from: enc.encode(tracked))
+        let b = try dec.decode(CaptureFrame.self, from: enc.encode(lost))
+        XCTAssertTrue(a.isPoseTracked)
+        XCTAssertFalse(String(decoding: try enc.encode(tracked), as: UTF8.self).contains("poseTracked"))
+        XCTAssertFalse(b.isPoseTracked)
+    }
 }
