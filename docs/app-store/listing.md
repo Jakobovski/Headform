@@ -122,7 +122,7 @@ Store Connect).
 >    tap the red record button, and follow the spoken prompts: turn your head
 >    slowly left and right, then tilt it up and down (about 30 seconds). Tap
 >    the button again to stop.
-> 2. Open the scan in the list and tap "Build 3D model" (a few minutes).
+> 2. Open the scan in the list and tap "Build 3D model" (a minute or two).
 >    Then rotate and zoom the model, and export it with "Send this scan"
 >    (USDZ, STL, OBJ, PLY, GLB, or all as a .zip).
 >
