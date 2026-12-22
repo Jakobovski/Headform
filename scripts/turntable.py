@@ -2,7 +2,7 @@
 
     swift build -c release --package-path Packages/HeadformCore
     python3 scripts/turntable.py MODEL.ply docs/images/scan-turntable.webp \
-        --center=-0.008,0.02,-0.08 --radius 0.23
+        --center=-0.008,-0.01,-0.08 --radius 0.29
 
 MODEL.ply is a `headform reconstruct` result (with model_texture.jpg beside it). Needs macOS and Pillow, and ffmpeg for GIFs. --swing 80 turns side to
 side instead of all the way around; --shaded leaves the color off.
