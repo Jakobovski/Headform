@@ -17,7 +17,7 @@ and reused for later versions.
 | Price | Free, all territories |
 | Age rating | 4+ (answer "None" / "No" to every question) |
 | Copyright | 2026 MinskyLabs LLC |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 
 ## Text
 
@@ -77,7 +77,7 @@ Better models all around:
 • One build button. Every model now gets the high-resolution photo texture.
 • Whole-head scans line up all the way around, so ears, hair and the back of the head come out complete.
 • Eyes are sharp and look straight ahead.
-• Cleaner color around the nose.
+• Even skin and clothing color, with a cleaner hairline and nose.
 • Clearer spoken guidance when the phone is behind your head.
 
 ## URLs
@@ -147,6 +147,4 @@ Store Connect).
 6.9" iPhone (1320 x 2868), portrait, in `docs/app-store/screenshots/`. App Store
 Connect now asks for the 6.1"/6.3" size as the main iPhone set, so the uploaded
 copies are the 1206 x 2622 versions in `docs/app-store/screenshots/6.3in/`. The
-six-shot set with side views (whole-head model) is for 1.0.1: don't upload it
-before a build that includes the whole-head alignment and gaze fixes. No
-real people's faces in public screenshots without Zohar's OK.
+six-shot set was made with the 1.0.1 build. No real people's faces in public screenshots without Zohar's OK.
